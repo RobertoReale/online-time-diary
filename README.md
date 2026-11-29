@@ -8,8 +8,9 @@ account and no build step. The full specification, in Italian, is
 
 Status: PC tracking, no dashboard yet. The service worker records the time spent on the
 active tab of the focused Chrome window (see "Tab tracker" below) as sessions in the local
-database; the way to see them so far is the debug page (see "Debug page" below). `content/youtube.js` is intentionally empty until task M2.1:
-Chrome refuses to load an extension whose manifest lists a missing content script file.
+database; the way to see them so far is the debug page (see "Debug page" below).
+`content/youtube.js` holds only the pure core of the YouTube content script so far (video
+id, title and channel, mode, watch counter); it does nothing in the page until task M2.2.
 The popup the manifest names (`popup/popup.html`) arrives with a later task.
 
 ## Install in developer mode
@@ -70,7 +71,7 @@ background/
   sessions.js          pure "current activity" logic: open, checkpoint, close (midnight split), wake-up
   tracker.js           tab tracker: Chrome events and alarm → current activity → session records
 content/
-  youtube.js           YouTube content script (empty until task M2.1)
+  youtube.js           YouTube content script: pure core (video id, metadata, mode, watch counter)
 dashboard/
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 shared/
@@ -83,8 +84,10 @@ tests/
   utils.test.js        unit tests for shared/utils.js
   sessions.test.js     unit tests for background/sessions.js
   tracker.test.js      unit tests for background/tracker.js, on a fake chrome.*
+  youtube-content.test.js  unit tests for the pure core of content/youtube.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
+    load-content-script.js  runs content/youtube.js in a vm context for node --test
   e2e/
     harness.js             Playwright fixtures with the extension loaded, routeFixtures()
     smoke.spec.js          the service worker starts silently; database name, version, tables
@@ -93,7 +96,8 @@ tests/
     tracker.spec.js        three pages and tab switches give three sessions (±2 s); a Google search
     debug-page.spec.js     the debug page lists sessions newest first; "Salva ora", "Aggiorna"
     vendored-libs.spec.js  lib/ files load in Chromium at the pinned versions
-  fixtures/            pages served to the end-to-end tests
+  fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
+                       watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
 PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)

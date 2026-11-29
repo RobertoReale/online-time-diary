@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>Video di prova - YouTube</title>
+</head>
+<body>
+  <!-- The parts of a YouTube watch page that content/youtube.js reads (spec B2,
+       "Pagina YouTube finta"). The video source is generated below, so the page needs
+       no codec, no network and no account. -->
+  <div id="movie_player" class="html5-video-player">
+    <video class="html5-main-video" preload="auto"></video>
+  </div>
+  <ytd-watch-metadata>
+    <div id="title">
+      <h1><yt-formatted-string>Video di prova</yt-formatted-string></h1>
+    </div>
+    <div id="owner">
+      <ytd-channel-name>
+        <a href="/@canale-test">Canale di prova</a>
+      </ytd-channel-name>
+    </div>
+  </ytd-watch-metadata>
+
+  <script>
+    (() => {
+      const DURATION_SEC = 120;
+      const SAMPLE_RATE = 8000;
+
+      // A silent mono 8-bit PCM WAV: 44-byte header, then one byte per sample at 128,
+      // the zero level of unsigned 8-bit audio.
+      function silentWav(seconds, sampleRate) {
+        const samples = seconds * sampleRate;
+        const buffer = new ArrayBuffer(44 + samples);
+        const view = new DataView(buffer);
+        const ascii = (offset, text) => {
+          for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+        };
+        ascii(0, 'RIFF');
+        view.setUint32(4, 36 + samples, true);
+        ascii(8, 'WAVE');
+        ascii(12, 'fmt ');
+        view.setUint32(16, 16, true); // fmt chunk size
+        view.setUint16(20, 1, true); // PCM
+        view.setUint16(22, 1, true); // one channel
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate, true); // bytes per second
+        view.setUint16(32, 1, true); // bytes per sample frame
+        view.setUint16(34, 8, true); // bits per sample
+        ascii(36, 'data');
+        view.setUint32(40, samples, true);
+        new Uint8Array(buffer, 44).fill(128);
+        return new Blob([buffer], { type: 'audio/wav' });
+      }
+
+      const player = document.getElementById('movie_player');
+      const video = player.querySelector('video');
+      video.src = URL.createObjectURL(silentWav(DURATION_SEC, SAMPLE_RATE));
+
+      // Test hook, driven by the e2e tests with page.evaluate.
+      window.__fixture = {
+        play: () => video.play(),
+        pause: () => video.pause(),
+        showAd: (on) => player.classList.toggle('ad-showing', Boolean(on)),
+      };
+    })();
+  </script>
+</body>
+</html>
