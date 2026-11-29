@@ -863,7 +863,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M3.1 Daily summary and the data-changed message
 - [x] M3.2 Dashboard shell and the Oggi view
 - [x] M3.3 YouTube view for today
-- [ ] M3.4 Settimana / Mese view, YouTube included
+- [x] M3.4 Settimana / Mese view, YouTube included
 - [ ] M3.5 Popup
 - [ ] M4.1 Classifier engine
 - [ ] M4.2 Default rules

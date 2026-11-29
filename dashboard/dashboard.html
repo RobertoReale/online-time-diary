@@ -142,9 +142,98 @@
       </section>
     </section>
 
-    <section class="view" data-view="settimana" aria-labelledby="settimana-title" hidden>
-      <h2 id="settimana-title">Settimana / Mese</h2>
-      <p class="coming">In arrivo</p>
+    <section class="view" id="view-settimana" data-view="settimana" aria-labelledby="settimana-title" hidden>
+      <div class="view-head">
+        <h2 id="settimana-title">Settimana / Mese</h2>
+        <span id="period-label" class="muted"></span>
+        <div class="period-controls">
+          <div class="segmented" role="group" aria-label="Tipo di periodo">
+            <button type="button" id="period-kind-week" data-kind="week">Settimana</button>
+            <button type="button" id="period-kind-month" data-kind="month">Mese</button>
+          </div>
+          <div class="period-nav">
+            <button type="button" id="period-prev" aria-label="Periodo precedente">‹ Precedente</button>
+            <button type="button" id="period-current">Attuale</button>
+            <button type="button" id="period-next" aria-label="Periodo successivo">Successivo ›</button>
+          </div>
+        </div>
+        <span id="period-status" class="muted status" role="status"></span>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label">Tempo totale</span>
+          <span class="stat-value" id="period-stat-total">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">PC / telefono</span>
+          <span class="stat-value" id="period-stat-devices">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Minuti YouTube guardati</span>
+          <span class="stat-value" id="period-stat-youtube">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">YouTube in sottofondo</span>
+          <span class="stat-value" id="period-stat-yt-bg">–</span>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="period-categories-title">
+        <h3 id="period-categories-title">Tempo per giorno e categoria</h3>
+        <div class="chart-box period-chart-box" id="period-category-chart-box">
+          <canvas id="period-category-chart" aria-label="Tempo per giorno e categoria" role="img"></canvas>
+        </div>
+        <p class="empty" id="period-category-empty" hidden>Nessuna attività registrata in questo periodo.</p>
+      </section>
+
+      <section class="card" aria-labelledby="period-comparison-title">
+        <h3 id="period-comparison-title">Confronto con il periodo precedente</h3>
+        <p class="muted comparison-note" id="period-comparison-note"></p>
+        <ul class="comparison-list" id="period-comparison"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="heatmap-title">
+        <h3 id="heatmap-title">Mappa ora × giorno della settimana</h3>
+        <div class="table-wrap" id="heatmap-wrap">
+          <table class="heatmap" id="heatmap" aria-labelledby="heatmap-title">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="empty" id="heatmap-empty" hidden>Nessuna attività registrata in questo periodo.</p>
+      </section>
+
+      <section class="card" id="period-youtube" aria-labelledby="period-youtube-title">
+        <h3 id="period-youtube-title">YouTube nel periodo</h3>
+        <div class="period-yt-summary">
+          <div>
+            <span class="muted">Guardati: </span>
+            <strong id="period-yt-watched">0 min</strong>
+          </div>
+          <div>
+            <span class="muted">Confronto: </span>
+            <strong id="period-yt-change">±0 min</strong>
+          </div>
+          <div>
+            <span class="muted">Sottofondo: </span>
+            <span id="period-yt-background">0 min</span>
+          </div>
+        </div>
+
+        <div class="yt-parts">
+          <div class="yt-part">
+            <h4 id="period-yt-channels-title">Canali principali</h4>
+            <ol class="ranking" id="period-yt-channels" aria-labelledby="period-yt-channels-title"></ol>
+          </div>
+        </div>
+
+        <h4 id="period-yt-hours-title" class="yt-hours-title">Video guardati per ora</h4>
+        <div class="chart-box yt-hours-box" id="period-yt-hour-chart-box">
+          <canvas id="period-yt-hour-chart" aria-labelledby="period-yt-hours-title" role="img"></canvas>
+        </div>
+        <p class="empty" id="period-yt-hour-empty" hidden>Nessun video guardato in questo periodo.</p>
+      </section>
     </section>
     <section class="view" data-view="esplora" aria-labelledby="esplora-title" hidden>
       <h2 id="esplora-title">Esplora</h2>

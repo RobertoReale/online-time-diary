@@ -11,6 +11,7 @@
   --track: #eef1f4;
   --accent: #2f6fd6;
   --accent-soft: #e3ecfb;
+  --bar-muted: #c2cad3;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -23,6 +24,7 @@
     --track: #252b32;
     --accent: #78a6ff;
     --accent-soft: #1f2d44;
+    --bar-muted: #46505c;
   }
 }
 
@@ -417,4 +419,109 @@ table.yt-numbers td.total {
 
 .yt-hours-box {
   height: 220px;
+}
+
+/* "Settimana / Mese" view (spec B5) */
+
+.period-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.segmented,
+.period-nav {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.period-controls button {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.period-controls button:hover:not(:disabled) {
+  background: var(--track);
+}
+
+.period-controls button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.period-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.period-chart-box {
+  height: 260px;
+}
+
+.comparison-note {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+}
+
+.comparison-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.comparison-list li {
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-list li[data-key='total'],
+.comparison-list li[data-key='youtube'] {
+  font-weight: 600;
+}
+
+table.heatmap {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+table.heatmap th {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0.15rem 0.2rem;
+  text-align: center;
+}
+
+table.heatmap th[scope='row'] {
+  text-align: left;
+  padding-right: 0.5rem;
+  width: 2.5rem;
+}
+
+table.heatmap td.heatmap-cell {
+  height: 24px;
+  min-width: 18px;
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.period-yt-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.75rem;
+  margin-bottom: 1rem;
+  font-variant-numeric: tabular-nums;
 }
