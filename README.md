@@ -50,8 +50,8 @@ temporary browser profile per test, through the harness `tests/e2e/harness.js`:
 The tests never reach the internet: the `context` fixture aborts every request that is not
 one of the extension's own files, and `routeFixtures` aborts every URL not in its map.
 Tests drive the service worker through `serviceWorker.evaluate(...)` and the debug hooks
-in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `clearAll()`,
-`flush()`, `setIdleOverride(state)`).
+in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `summary(day)`,
+`clearAll()`, `flush()`, `setIdleOverride(state)`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -71,6 +71,7 @@ background/
   sessions.js          pure "current activity" logic: open, checkpoint, close (midnight split), wake-up
   tracker.js           tracker: Chrome events, alarm and yt-heartbeats → tab and video activities → session records
   yt-meta.js           oEmbed lookup (through a passed-in fetchImpl), metadata merge, ytSeen rows
+  summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
@@ -86,6 +87,7 @@ tests/
   sessions.test.js     unit tests for background/sessions.js
   tracker.test.js      unit tests for background/tracker.js, on a fake chrome.*: tabs and YouTube videos
   yt-meta.test.js      unit tests for background/yt-meta.js, with a stubbed request function
+  summary.test.js      unit tests for background/summary.js: hours, devices, overlap, YouTube, throttle
   youtube-content.test.js  unit tests for content/youtube.js: pure core, heartbeats, start-up
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
@@ -100,6 +102,7 @@ tests/
     vendored-libs.spec.js  lib/ files load in Chromium at the pinned versions
     youtube.spec.js        the fake watch page: heartbeats; play/pause/play gives one session (±2 s);
                            a video behind another page is background_audio; no tab session for /watch
+    summary.spec.js        a write stores the day's summary and sends data-changed, once per 5 s
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -185,6 +188,38 @@ next heartbeat does not count it twice.
 - A video watched across midnight is split like any session, and its `watchedSec` is shared
   between the two days in proportion to their durations.
 
+## Daily summary
+
+`background/summary.js` is pure: `computeDaySummary(day, sessions)` returns the spec's
+"Riepilogo giornaliero" (`day`, `totalSec`, `byCategory`, `byDevice`, `byHour`, `topDomains`,
+`youtube`, `firstActivity`, `lastActivity`).
+
+- Time is counted once per device. Where sessions of one device overlap (a video playing
+  in the background while another page is in front), each moment goes to one session: the
+  one in the foreground, then the one that started later. `totalSec`, `byCategory`,
+  `byHour` and `topDomains` follow that rule, and `totalSec` is the sum of `byDevice`
+  (always with `pc` and `phone`). Sessions of different devices are added up.
+- `byHour` has 24 values in seconds; a session is split at the hour boundaries (10:50 to
+  11:10 adds 600 s to hour 10 and 600 s to hour 11). `topDomains` and
+  `youtube.topChannels` list at most 20 entries, largest first.
+- The `youtube` block measures the video sessions on their own, overlap included:
+  `watchedSec` adds up their `yt.watchedSec`, `backgroundSec` the length of those with
+  `mode: 'background_audio'`, `videos` and `shorts` count distinct video ids (non-Shorts,
+  Shorts), `topChannels` ranks channels by `watchedSec`.
+- `firstActivity` and `lastActivity` are the local `HH:MM` of the first start and the last
+  end, null on a day without sessions. Each value is rounded to the second on its own.
+
+After every write to `sessions` (the tracker's writes, the oEmbed fill of titles and
+channels, `diarioDebug.seed`) the service worker recomputes, in the same transaction, the
+summaries of the days the write touched and stores them in `summaries`. That is today for
+the tracker's writes, plus the day before when a session closed across midnight or after
+a sleep. Then it sends `{ type: 'data-changed', day }` for those days with
+`chrome.runtime.sendMessage`, at most once every 5 s: the time of the last message is in
+`chrome.storage.session` (`dataChangedSentAt`), not in memory, since Chrome stops the
+worker when it is idle. A write inside the 5 s still updates the summary but sends no
+message; pages refresh on their own every 30 s as a safety net (spec B5). With no
+extension page open nobody receives the message, which is normal.
+
 ## Debug page
 
 `chrome-extension://<id>/dashboard/debug.html` (the id is on the extension's card in
@@ -228,8 +263,8 @@ included. Do not edit them by hand. To refresh one:
   reads another page is two things at once, and one slot would lose either the page or the
   video; so each tab playing a video has its own video activity, next to the tab activity,
   and their sessions overlap in time. Background time is the sessions with
-  `mode: 'background_audio'` (the summary's `backgroundSec`); totals built from the sessions
-  (task M3.1) must not count the overlap twice. Decision of the owner, recorded in PLAN.md
+  `mode: 'background_audio'` (the summary's `backgroundSec`); the summary's totals count
+  the overlap once (see "Daily summary"). Decision of the owner, recorded in PLAN.md
   task M2.3.
 - **Headless Chromium never reports a tab behind another as hidden.** Under Playwright,
   `document.visibilityState` stays `visible` when another page is brought to the front, a
