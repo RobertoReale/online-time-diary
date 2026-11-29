@@ -833,7 +833,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M0.1 Scaffold the extension, vendored libraries and unit gate
 - [x] M0.2 Database module, service worker entry and Playwright harness
 - [x] M1.1 URL normalization, days and search extraction
-- [ ] M1.2 Pure session logic
+- [x] M1.2 Pure session logic
 - [ ] M1.3 Tab tracker and service-worker wiring
 - [ ] M1.4 Debug page and the three-page acceptance test
 - [ ] M2.1 Fake YouTube page and the content script's pure core
