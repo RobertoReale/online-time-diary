@@ -6,15 +6,15 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking with YouTube in detail, and the dashboard's "Oggi" and "Settimana / Mese"
-views with their YouTube sections. The service
-worker records the time spent on the active tab of the focused Chrome window (see "Tab
-tracker" below) and, from the heartbeats of `content/youtube.js`, every YouTube video
-watched on the PC (see "YouTube content script" and "YouTube sessions" below) as sessions
-in the local database. The dashboard shows today's data (see "Dashboard" below); the debug
+Status: PC tracking with YouTube in detail, the dashboard's "Oggi" and "Settimana / Mese"
+views with their YouTube sections, and the toolbar popup. The service worker records the
+time spent on the active tab of the focused Chrome window (see "Tab tracker" below) and,
+from the heartbeats of `content/youtube.js`, every YouTube video watched on the PC (see
+"YouTube content script" and "YouTube sessions" below) as sessions in the local database.
+The dashboard shows today's and weekly/monthly data (see "Dashboard" below); the debug
 page lists the raw sessions (see "Debug page" below). The dashboard's other views say "In
-arrivo" until their tasks. The popup the manifest names (`popup/popup.html`) arrives with a
-later task, and so does the toolbar button's link to the dashboard.
+arrivo" until their tasks. Clicking the extension icon opens the popup (`popup/popup.html`),
+which shows today's summary, pause buttons and an "Apri dashboard" button.
 
 ## Install in developer mode
 
@@ -84,6 +84,10 @@ dashboard/
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
+popup/
+  popup.html, popup.js, popup.css
+                       toolbar popup: today's three numbers, pause buttons, "Apri dashboard"
+  popup-model.js       pure: popup summary values, pause targets and status text
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
   categories.js        the categories of spec B4 and their fixed colours
@@ -101,6 +105,7 @@ tests/
   today-model.test.js  unit tests for dashboard/today-model.js and shared/categories.js
   youtube-model.test.js  unit tests for dashboard/youtube-model.js
   period-model.test.js  unit tests for dashboard/period-model.js
+  popup-model.test.js  unit tests for popup/popup-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -118,6 +123,8 @@ tests/
     dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the six views;
                            the YouTube section: minutes and Shorts per device, searches in time order;
                            "Settimana / Mese": stacked bars, heatmap, summary backfill, YouTube comparison
+    popup.spec.js          today's three numbers, pause buttons ("1 ora", "Fino a domani", "Riprendi"),
+                           "II" badge, "Apri dashboard"
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -126,7 +133,7 @@ MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
 Later tasks add the rest of `background/` (sync modules, classifier, journal), the other
-views of the dashboard, `popup/` and the rest of `shared/`, following the spec's
+views of the dashboard and the rest of `shared/`, following the spec's
 "Struttura delle cartelle".
 
 ## Tab tracker
@@ -148,9 +155,10 @@ The current activity is kept in `chrome.storage.session`; the `checkpoint` alarm
 record so far under the same id. An activity last seen more than 90 s earlier (the PC slept,
 Chrome was closed) is closed at its last-seen time. While `meta.paused` is set (`{ until }`,
 `until` null meaning indefinitely) nothing is recorded and the icon shows the badge "II";
-the tracker reads it on every event and alarm, so a pause or its end takes effect within
-30 s, and an expired pause is removed. `self.diarioDebug.flush()` closes and writes the
-current activity and every video activity, then opens new ones for the same tabs.
+the tracker reads it on every event and alarm, so an expired pause is removed within 30 s,
+and the popup sends `{ type: 'pause-changed' }` so a pause or resume from the toolbar takes
+effect right away. `self.diarioDebug.flush()` closes and writes the current activity and
+every video activity, then opens new ones for the same tabs.
 
 ## YouTube content script
 
@@ -238,8 +246,8 @@ extension page open nobody receives the message, which is normal.
 
 ## Dashboard
 
-`chrome-extension://<id>/dashboard/dashboard.html`. The toolbar button does not link to it
-yet: that comes with the popup. A navigation bar switches between the six views of spec
+`chrome-extension://<id>/dashboard/dashboard.html`, also opened by the popup's "Apri
+dashboard" button. A navigation bar switches between the six views of spec
 B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazioni". Each
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
@@ -298,6 +306,20 @@ computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js` an
 colour, defined once in `shared/categories.js`, the same in every view and in both
 schemes. That file holds only the names and colours of spec B4's categories for now; the
 classification rules come with M4.
+
+## Popup
+
+Clicking the extension's toolbar icon opens `popup/popup.html` (logic in `popup/popup.js`
+and pure `popup/popup-model.js`). It reads today's summary (falling back to
+`computeDaySummary` when missing) and `meta.paused` directly from IndexedDB, refreshes on
+`data-changed` for today, and follows the system light/dark scheme:
+
+- three numbers for today: total time, top category (with its fixed colour swatch), and
+  YouTube minutes watched;
+- pause controls ("1 ora", "Fino a domani", "Riprendi") that update `meta.paused` and
+  notify the service worker with `{ type: 'pause-changed' }` so tracking and the `"II"`
+  badge update immediately;
+- "Apri dashboard", which opens `dashboard/dashboard.html` in a new tab.
 
 ## Debug page
 

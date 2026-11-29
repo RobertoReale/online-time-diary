@@ -167,17 +167,27 @@ self.diarioDebug = {
   },
 };
 
-// Message of the debug page's "Salva ora" button (dashboard/debug.js): extension pages
-// cannot reach self.diarioDebug, so they ask through runtime messaging, which stays inside
-// the extension. Answers { ok, written } with the number of records written.
+// Messages from extension pages (debug page's "Salva ora" and popup's pause buttons):
+// extension pages cannot reach self.diarioDebug or tracker directly, so they ask through
+// runtime messaging, which stays inside the extension.
 const DEBUG_FLUSH_MESSAGE = 'debug-flush';
+const PAUSE_CHANGED_MESSAGE = 'pause-changed';
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== DEBUG_FLUSH_MESSAGE) return undefined;
-  tracker.flush().then(
-    (records) => sendResponse({ ok: true, written: records.length }),
-    (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
-  );
-  // Keeps the channel open for the asynchronous answer.
-  return true;
+  if (message?.type === DEBUG_FLUSH_MESSAGE) {
+    tracker.flush().then(
+      (records) => sendResponse({ ok: true, written: records.length }),
+      (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
+    );
+    // Keeps the channel open for the asynchronous answer.
+    return true;
+  }
+  if (message?.type === PAUSE_CHANGED_MESSAGE) {
+    tracker.sync().then(
+      () => sendResponse({ ok: true }),
+      (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
+    );
+    return true;
+  }
+  return undefined;
 });

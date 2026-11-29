@@ -117,3 +117,37 @@ pagina di debug (vedi la sezione M1, punti 2 e 3, per aprirla).
 8. Se qualcosa non torna (un video mancante, una modalità sbagliata, una durata molto
    diversa da quella segnata), annotare il video, l'ora e cosa si stava facendo, e mandarlo a
    chi sviluppa l'estensione.
+
+## M3 — Dashboard Oggi
+
+Serve a controllare che la dashboard si aggiorni da sola mentre si naviga e che i comandi
+del popup (riepilogo di oggi, pausa e apertura della dashboard) funzionino in Chrome.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Cliccare l'icona di "Diario Attività" nella barra in alto di Chrome (se non si vede,
+   cliccare l'icona del puzzle e fissarla con la puntina). Si apre il popup con i tre
+   numeri di oggi ("Tempo totale di oggi", "Categoria principale", "Minuti YouTube di
+   oggi"), i pulsanti di pausa e "Apri dashboard".
+3. Cliccare **"Apri dashboard"**: si apre una nuova scheda con la vista "Oggi".
+4. Tenere aperta la scheda della dashboard (o spostarla in una finestra affiancata) e
+   usare Chrome normalmente per qualche minuto: visitare 2 o 3 siti diversi e guardare un
+   video su YouTube per 1 o 2 minuti.
+5. Tornare sulla scheda della dashboard **senza ricaricare la pagina** (non premere F5).
+   Controllare che, entro pochi secondi (al massimo 30 secondi), i numeri in alto, la
+   timeline delle 24 ore, le barre per categoria, la sezione YouTube e l'elenco delle
+   sessioni mostrino le nuove attività appena fatte.
+6. Nella barra in alto della dashboard cliccare **"Settimana / Mese"**: controllare che si
+   vedano le barre per giorno e la mappa delle ore, e che il passaggio tra "Settimana" e
+   "Mese" funzioni senza errori.
+7. Cliccare di nuovo l'icona dell'estensione nella barra di Chrome e controllare che i tre
+   numeri nel popup corrispondano a quelli di oggi nella dashboard.
+8. Nel popup, provare la pausa:
+   - cliccare **"1 ora"**: sull'icona dell'estensione deve comparire subito il badge `II` e
+     il testo dello stato deve indicare l'ora di fine pausa;
+   - aprire un nuovo sito per circa 15 secondi, poi tornare sulla dashboard (o sulla pagina
+     di debug): questo sito **non** deve essere stato registrato;
+   - riaprire il popup e cliccare **"Riprendi"**: il badge `II` sparisce e l'estensione
+     torna a registrare normalmente.
+9. Se qualcosa non si aggiorna o non corrisponde, annotare cosa mancava o che messaggio
+   compariva e mandarlo a chi sviluppa l'estensione.
