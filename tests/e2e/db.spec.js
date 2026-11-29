@@ -85,7 +85,9 @@ test('db.js helpers and diarioDebug read and write the same database', async ({
   expect(ids(seeded)).toEqual(['site-d', 'site-a', 'site-b', 'site-c']);
   expect(seeded.find((s) => s.id === 'site-b')).toEqual({ ...b, title: 'Pagina site-b, da seed' });
 
-  expect(await debug('flush')).toBeUndefined();
+  // The active tab is this extension page, which the tracker ignores: flush writes nothing.
+  expect(await debug('flush')).toEqual([]);
+  expect(ids(await debug('allSessions'))).toEqual(['site-d', 'site-a', 'site-b', 'site-c']);
 
   await debug('clearAll');
   expect(await debug('allSessions')).toEqual([]);

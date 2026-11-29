@@ -31,6 +31,31 @@ function isExtensionWorker(worker) {
   return url.protocol === 'chrome-extension:' && url.pathname === SERVICE_WORKER_PATH;
 }
 
+/** The extension's service worker, once it has started. */
+async function extensionWorker(context) {
+  return (
+    context.serviceWorkers().find(isExtensionWorker) ??
+    (await context.waitForEvent('serviceworker', { predicate: isExtensionWorker, timeout: 30_000 }))
+  );
+}
+
+/**
+ * Makes the tab tracker see an active user. Chromium takes chrome.idle's state from the
+ * operating system, so on a PC nobody has touched for a minute it reads 'idle' (or
+ * 'locked') and the tracker records nothing: the same test would pass or fail depending
+ * on whether someone used the PC (PLAN.md invariant 6). A test of the idle rule can call
+ * diarioDebug.setIdleOverride('idle') itself.
+ */
+async function overrideIdleState(context) {
+  const worker = await extensionWorker(context);
+  await expect
+    .poll(() => worker.evaluate(() => typeof self.diarioDebug?.setIdleOverride).catch(() => 'unavailable'), {
+      timeout: 30_000,
+    })
+    .toBe('function');
+  await worker.evaluate(() => self.diarioDebug.setIdleOverride('active'));
+}
+
 // context.route() also intercepts the subresources extension pages load from
 // chrome-extension:// (scripts, modules). Those are the extension's own files on disk,
 // never the internet, so every route lets them through.
@@ -76,15 +101,13 @@ export const test = base.extend({
     await context.route('**/*', (route) =>
       isExtensionResource(route.request()) ? route.continue() : route.abort(),
     );
+    await overrideIdleState(context);
     await use(context);
     await context.close();
   },
 
   serviceWorker: async ({ context }, use) => {
-    const worker =
-      context.serviceWorkers().find(isExtensionWorker) ??
-      (await context.waitForEvent('serviceworker', { predicate: isExtensionWorker, timeout: 30_000 }));
-    await use(worker);
+    await use(await extensionWorker(context));
   },
 
   extensionId: async ({ serviceWorker }, use) => {
