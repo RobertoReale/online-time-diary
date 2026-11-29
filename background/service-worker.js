@@ -61,3 +61,18 @@ self.diarioDebug = {
     await db.transaction('rw', db.tables, () => Promise.all(db.tables.map((table) => table.clear())));
   },
 };
+
+// Message of the debug page's "Salva ora" button (dashboard/debug.js): extension pages
+// cannot reach self.diarioDebug, so they ask through runtime messaging, which stays inside
+// the extension. Answers { ok, written } with the number of records written.
+const DEBUG_FLUSH_MESSAGE = 'debug-flush';
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type !== DEBUG_FLUSH_MESSAGE) return undefined;
+  tracker.flush().then(
+    (records) => sendResponse({ ok: true, written: records.length }),
+    (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
+  );
+  // Keeps the channel open for the asynchronous answer.
+  return true;
+});

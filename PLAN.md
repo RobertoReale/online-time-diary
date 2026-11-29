@@ -835,7 +835,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M1.1 URL normalization, days and search extraction
 - [x] M1.2 Pure session logic
 - [x] M1.3 Tab tracker and service-worker wiring
-- [ ] M1.4 Debug page and the three-page acceptance test
+- [x] M1.4 Debug page and the three-page acceptance test
 - [ ] M2.1 Fake YouTube page and the content script's pure core
 - [ ] M2.2 Content script runtime: player, navigation, heartbeats
 - [ ] M2.3 YouTube sessions in the service worker
