@@ -1,0 +1,14 @@
+{
+  "name": "diario-attivita",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "chart.js": "4.6.2",
+    "dexie": "4.4.7"
+  }
+}

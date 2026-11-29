@@ -830,7 +830,7 @@ rifinitura` (make a backup, try the pause).
 
 Ticked only when the commit exists. `phasekit status` shows this next to the git log.
 
-- [ ] M0.1 Scaffold the extension, vendored libraries and unit gate
+- [x] M0.1 Scaffold the extension, vendored libraries and unit gate
 - [ ] M0.2 Database module, service worker entry and Playwright harness
 - [ ] M1.1 URL normalization, days and search extraction
 - [ ] M1.2 Pure session logic
