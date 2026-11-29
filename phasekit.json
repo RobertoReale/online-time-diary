@@ -31,6 +31,7 @@
     "standard": "opus",
     "hard": "opus/xhigh"
   },
+  "switchAccounts": true,
   "limitFallback": ["agy:gemini-4-hydrogen-high"],
 
   "usageLimit": {
