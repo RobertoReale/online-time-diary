@@ -39,3 +39,44 @@ nulla: è solo la struttura di partenza.
    c'è, cliccarlo, copiare il testo che compare e mandarlo a chi sviluppa l'estensione.
 5. Per ora non serve cliccare l'icona dell'estensione nella barra di Chrome: il riquadro
    che si apre da lì arriva in una tappa successiva.
+
+## M1 — Tracciamento PC
+
+Serve a controllare che l'estensione registri davvero il tempo passato sui siti, usando
+Chrome come al solito per una decina di minuti. Per ora i dati si vedono solo in una pagina
+di controllo semplice (la "pagina di debug"): la dashboard vera arriva in una tappa
+successiva.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Sempre in `chrome://extensions`, sulla scheda "Diario Attività", copiare il codice che
+   compare accanto a "ID" (una lunga sequenza di lettere, per esempio
+   `abcdefghijklmnopabcdefghijklmnop`).
+3. In una nuova scheda scrivere nella barra degli indirizzi
+   `chrome-extension://` seguito dall'ID copiato e da `/dashboard/debug.html`, per esempio
+   `chrome-extension://abcdefghijklmnopabcdefghijklmnop/dashboard/debug.html`, e premere
+   Invio. Si apre la pagina "Diario Attività — elenco grezzo delle sessioni". Conviene
+   aggiungerla ai preferiti.
+4. Prendere un foglio o un blocco note e segnare l'ora di inizio.
+5. Usare Chrome normalmente per circa 10 minuti: aprire 3 o 4 siti diversi, passare da una
+   scheda all'altra, fare almeno una ricerca su Google. Per ogni sito segnare, a grandi
+   linee, quando lo si è aperto e quanto ci si è rimasti.
+6. Tornare sulla scheda della pagina di debug e cliccare "Aggiorna".
+7. Controllare l'elenco (le sessioni più recenti sono in alto):
+   - ci sono i siti visitati, con il dominio giusto (colonna "Dominio") e il titolo della
+     pagina (colonna "Titolo");
+   - gli orari di "Inizio" e "Fine" e la "Durata" corrispondono, più o meno, a quelli
+     segnati sul foglio;
+   - la colonna "Dispositivo" dice `pc`, "Fonte" dice `tab`, "Modalità" dice `foreground`.
+8. Cose che è normale **non** trovare nell'elenco:
+   - le visite più brevi di 3 secondi;
+   - le pagine interne di Chrome (`chrome://...`, la pagina "Nuova scheda") e la pagina di
+     debug stessa;
+   - il tempo in cui il computer è rimasto senza essere usato per più di un minuto;
+   - i video di YouTube (`/watch` e Shorts): arrivano nella tappa M2.
+9. Se qualcosa non torna (un sito mancante, una durata molto diversa), annotare quale sito,
+   a che ora e quanto tempo ci si è rimasti, e mandarlo a chi sviluppa l'estensione.
+10. Il pulsante "Salva ora" scrive subito l'attività in corso. Quando si sta guardando la
+    pagina di debug di solito non c'è nessuna attività in corso (aprendola, il sito di
+    prima è già stato salvato), quindi è normale che compaia "nessuna attività in corso da
+    salvare".

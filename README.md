@@ -6,10 +6,9 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking, no user interface yet. The service worker records the time spent on
-the active tab of the focused Chrome window (see "Tab tracker" below) as sessions in the
-local database; the only way to see them so far is `self.diarioDebug.allSessions()` in the
-service worker's console. `content/youtube.js` is intentionally empty until task M2.1:
+Status: PC tracking, no dashboard yet. The service worker records the time spent on the
+active tab of the focused Chrome window (see "Tab tracker" below) as sessions in the local
+database; the way to see them so far is the debug page (see "Debug page" below). `content/youtube.js` is intentionally empty until task M2.1:
 Chrome refuses to load an extension whose manifest lists a missing content script file.
 The popup the manifest names (`popup/popup.html`) arrives with a later task.
 
@@ -72,6 +71,8 @@ background/
   tracker.js           tab tracker: Chrome events and alarm → current activity → session records
 content/
   youtube.js           YouTube content script (empty until task M2.1)
+dashboard/
+  debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
 lib/
@@ -89,7 +90,8 @@ tests/
     smoke.spec.js          the service worker starts silently; database name, version, tables
     db.spec.js             db.js helpers and diarioDebug share one database
     harness.spec.js        requests are aborted unless routed to a fixture
-    tracker.spec.js        a routed page open for 5 s gives one session of about 5 s
+    tracker.spec.js        three pages and tab switches give three sessions (±2 s); a Google search
+    debug-page.spec.js     the debug page lists sessions newest first; "Salva ora", "Aggiorna"
     vendored-libs.spec.js  lib/ files load in Chromium at the pinned versions
   fixtures/            pages served to the end-to-end tests
 docs/spec-it.md        specification (Italian)
@@ -98,7 +100,7 @@ MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
 Later tasks add the rest of `background/` (sync modules, classifier, journal), the content
-script's code, `dashboard/`, `popup/` and the rest of `shared/`, following the spec's
+script's code, the rest of `dashboard/`, `popup/` and the rest of `shared/`, following the spec's
 "Struttura delle cartelle".
 
 ## Tab tracker
@@ -123,6 +125,17 @@ Chrome was closed) is closed at its last-seen time. While `meta.paused` is set (
 the tracker reads it on every event and alarm, so a pause or its end takes effect within
 30 s, and an expired pause is removed. `self.diarioDebug.flush()` closes and writes the
 current activity, then opens a new one for the same tab.
+
+## Debug page
+
+`chrome-extension://<id>/dashboard/debug.html` (the id is on the extension's card in
+`chrome://extensions`) shows every stored session, newest first: start, end, duration,
+device, source, domain, title and mode, as raw values. It reads the database directly.
+**Salva ora** closes and writes the current activity, like `diarioDebug.flush()`: the page
+sends the runtime message `{ type: 'debug-flush' }` to the service worker, which answers
+`{ ok, written }`. Messaging stays inside the extension. **Aggiorna** re-reads the list.
+Opening the page in the active tab already closes the activity of the tab before it,
+because extension pages are not tracked.
 
 ## Database
 
