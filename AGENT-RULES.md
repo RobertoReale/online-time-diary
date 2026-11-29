@@ -56,8 +56,9 @@ The session has `WebSearch` and `WebFetch`. Use them when the repository cannot 
 guessing would cost more than a search: a Chrome extension API or Playwright behaviour that
 does not match the plan, an error you cannot explain from the code, a version question.
 Prefer the official documentation (developer.chrome.com, playwright.dev, dexie.org,
-chartjs.org) and cite the page in the report. Never fetch YouTube pages yourself: the
-YouTube structure comes from the fixtures and, at M6.5, from the owner's saved page.
+chartjs.org) and cite the page in the report. Never fetch YouTube or Google Takeout pages
+yourself: the YouTube structure comes from the fixtures and, at M6.5, from the owner's saved
+page; the Takeout structure comes from the fixtures and, at M9.5, from the owner's export.
 
 ## Committing
 
@@ -80,7 +81,8 @@ Stop and report, without improvising, when:
 - a gate that was green before your change is red after it and you cannot see why;
 - the change would break an invariant in PLAN.md section 2;
 - you would need a dependency, permission or network request the plan does not name;
-- task M6.5 finds no file at `tests/fixtures/private/feed-history-real.html`.
+- task M6.5 finds no file at `tests/fixtures/private/feed-history-real.html`;
+- task M9.5 finds no JSON file under `tests/fixtures/private/takeout/`.
 
 Reporting a wrong plan is the most useful thing you can do. Quietly doing a different,
 easier task is the least useful.

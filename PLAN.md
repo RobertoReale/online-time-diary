@@ -1,16 +1,16 @@
-# PLAN.md — Diario Attività (base version, milestones M0–M8)
+# PLAN.md — Diario Attività (base version, milestones M0–M9)
 
 A Chrome extension (Manifest V3) that records, locally, how time online is spent on the PC
 and the phone, with YouTube in detail, shows it in a live dashboard, and writes a daily
 journal an LLM can read. The full specification, in Italian, is `docs/spec-it.md`; this
-plan turns its **base version** (milestones M0–M8) into tasks. Each phase is one milestone
+plan turns its **base version** (milestones M0–M8), plus phase M9 (the spec's advanced feature A2, brought forward at the owner's request and extended with a backfill of the PC's own Chrome history), into tasks. Each phase is one milestone
 of the spec's table "Versione base: milestone e test".
 
-**Finished** means: all 30 tasks below are committed with both gates green, every
+**Finished** means: all 35 tasks below are committed with both gates green, every
 "Fatta quando" criterion of the spec's milestone table is covered by an automated test, and
 `MANUAL-CHECKS.md` holds, in Italian, the manual check of every milestone.
 
-**Out of scope:** the advanced version (A1–A6 in the spec). Also out: the
+**Out of scope:** the advanced version (A1 and A3–A6 in the spec; A2 is phase M9). Also out: the
 `chrome_url_overrides` New Tab page (the owner decided against it), B3b "mode 3" (the
 background tab; the spec says to build it only if modes 1 and 2 prove insufficient, which
 only real use can show), browsers other than Chromium-based ones, any server.
@@ -139,6 +139,12 @@ one, named so that deleting the behaviour fails the test.
 12. **A blacklisted domain is never written to the database, and a "solo dominio" domain
     is written without URL path and without title** (B7). From M8.1 every write path goes
     through one filter function.
+13. **Past-data imports never double count and never overwrite recorded data.** Every
+    imported session has a deterministic id derived from its source record, so importing
+    the same data twice changes no row count. An imported event that matches a session
+    already recorded is skipped (rules in M9.3); the only change ever made to an existing
+    session is that a `yt_account` session may receive its exact start time from Takeout.
+    Spec A2. Tests: `tests/backfill.test.js`, `tests/takeout-import.test.js`.
 
 ## 3. PHASE M0 — Skeleton
 
@@ -847,7 +853,210 @@ everything, imports, and asserts each table deep-equals the original; importing 
 file a second time changes no row count. `MANUAL-CHECKS.md`: `## M8 — Privacy e
 rifinitura` (make a backup, try the pause).
 
-## 12. Progress ledger
+## 12. PHASE M9 — Past data
+
+**Why this phase exists:** the owner wants to see how they spent their time since they
+started using their Google account, not only since the extension was installed. Two
+sources: the PC's own Chrome history (about 90 days, read with `chrome.history`, no file
+needed) and a Google Takeout export the owner downloads (YouTube watch and search history,
+Google searches from "Le mie attività", Chrome history). Spec A2, extended with the local
+backfill. Past data says what and when, never how long: every duration in this phase is
+estimated and marked so. Task M9.5 is a decision gate; M9.1–M9.4 do not depend on its
+answer.
+
+**Rules for the whole phase.**
+- `meta.trackingStartedAt` is the time live recording began. Set it on install when
+  absent; on an existing database where it is absent, set it to the `start` of the oldest
+  session whose `source` is `tab`, `youtube`, `chrome_sync` or `yt_account` (now, if
+  none). It never changes afterwards.
+- New `source` values: `backfill` (M9.1) and `takeout` (M9.3). `device: 'unknown'` is used
+  when the source cannot tell the device (the spec's session record already allows it).
+- Every imported session gets `estimated: true` and goes through the classifier (M4.1) and
+  `applyPrivacy` (M8.1).
+- Writes use `bulkPut` in batches of 1,000. Afterwards the summaries of every touched day
+  are recomputed with progress kept in `meta`, resumable after a service-worker restart
+  (the M4.3 pattern). Journals of imported days are not pre-built: the "Diario" view
+  builds a missing day's journal when that day is opened.
+- No new dependency, no new manifest permission (`history` is already granted; files are
+  read through `<input type="file">` in an extension page), no network request
+  (invariant 1). If any of these seems needed, stop and report.
+
+### M9.1 — Backfill of this PC's Chrome history
+
+**Spec.** A2 (scope extended by this plan); B3a for the duration estimate and the
+`sync-<visitId>` ids.
+
+**Change.** `background/backfill.js`:
+- Pure `planBackfill(visits, { trackingStartedAt })`: keep visits with
+  `visitTime < trackingStartedAt`; drop ignored URLs (`isIgnoredUrl`) and the transitions
+  `reload`, `auto_subframe`, `manual_subframe`; `device: 'pc'` when `isLocal !== false`,
+  `'phone'` when `isLocal === false`; durations per device with M6.1's
+  `estimateDurations` (5 min cap, 1 min for the last of a series); ids `hist-<visitId>` for
+  local visits and `sync-<visitId>` for remote ones (the M6.1 scheme, so B3a never
+  duplicates them); `search` from `extractSearch`; for `youtube.com/watch` and `/shorts`
+  URLs, `yt.videoId` and the title without " - YouTube", no `watchedSec`;
+  `source: 'backfill'`, `timePrecision: 'exact'`.
+- Adapter: `chrome.history.search({ text: '', startTime: 0, endTime: trackingStartedAt,
+  maxResults: 100000 })`, then `getVisits` per URL in batches; progress in `meta.backfill`
+  (`{ state, done, total, oldest, newest }`), resumable. Runs once by itself after
+  `onInstalled` (reason `install` or `update`) when `meta.backfill` is absent, and on
+  demand through `diarioDebug.runBackfill()` (the button comes in M9.4).
+- `meta.backfill.oldest` records the oldest visit imported; M9.3 uses it.
+
+**Blast radius.** New module and its test; an `onInstalled` hook and
+`diarioDebug.runBackfill()` in the service worker. No UI.
+
+**Done when.** `npm test` passes with `tests/backfill.test.js` covering: visits at or after
+`trackingStartedAt` dropped; device and id for local and remote visits; the three
+transitions dropped; the 5 min cap and 1 min tail, per device; a YouTube watch URL gets
+`yt.videoId`; planning twice on the same visits yields the same ids. An e2e test adds two
+visits with `chrome.history.addUrl`, sets `meta.trackingStartedAt` one hour in the future
+through `diarioDebug`, runs the backfill, and finds exactly those two sessions with
+`source: 'backfill'`; a second run adds nothing.
+
+### M9.2 — Takeout file detection and parsers
+
+**Spec.** A2: `watch-history.json`, `search-history.json`, `BrowserHistory.json` (also
+`History.json`), plus "Le mie attività" → Search.
+
+**Problem.** Takeout translates folder names, file names and the `title` text into the
+account's language (an Italian account gets Italian names and titles such as
+"Hai guardato …"). Nothing may depend on file names or on title wording.
+
+**Change.** `shared/takeout.js`, pure, with `tests/takeout-parse.test.js` and synthetic
+fixtures in `tests/fixtures/takeout/` (an English and an Italian variant of each kind, a
+handful of records each, invented titles only):
+- `detectTakeoutFile(text)` → `'yt-watch' | 'yt-search' | 'google-search' |
+  'chrome-history' | 'html' | 'unknown'`, by content only: HTML text is `'html'`; an object
+  with a `Browser History` array is `chrome-history`; an array of activity records
+  (`header`, `time`, `titleUrl`) is `yt-watch` when most `titleUrl`s are
+  `youtube.com/watch` links, `yt-search` when most are `youtube.com/results?search_query=`
+  links, `google-search` when most are `google.<tld>/search?q=` links; anything else
+  `unknown`.
+- `parseYtWatch(records)` → events `{ kind: 'yt-watch', time, videoId, title, channel,
+  channelUrl, music }`: `videoId` from `titleUrl`; `time` from the ISO `time`; channel from
+  `subtitles[0]`; `music: true` when `header` is "YouTube Music"; title = `title` with a
+  known leading verb removed ("Watched ", "Hai guardato "), otherwise kept whole. Skipped:
+  records without `titleUrl` (removed videos) and ads (any `details[].name` containing
+  "Google Ads").
+- `parseYtSearch(records)` and `parseGoogleSearch(records)` → `{ kind: 'search', engine:
+  'youtube' | 'google', query, time }`, the query read from the URL parameter
+  (`search_query` or `q`), never from `title`. Google records that are not `/search?q=`
+  links (visited results, other products) are skipped.
+- `parseChromeHistory(json)` → `{ kind: 'page', time, url, title }` from `time_usec`
+  (microseconds), skipping ignored URLs.
+- Every event carries a `sourceKey` stable across exports:
+  `<kind>|<time ms>|<videoId, or engine+query, or normalized url>`.
+
+**Blast radius.** New module, fixtures and test. No `chrome.*`, no DOM.
+
+**Done when.** `npm test` passes: every fixture detected correctly in both languages; ads
+and removed videos skipped; Italian titles stripped of "Hai guardato "; queries with `+`
+and `%20` decoded; `time_usec` converted to the right local day; a generated
+50,000-record watch history parses in under 3 s.
+
+### M9.3 — Import engine: deduplication, durations, phone videos made exact
+
+**Spec.** A2 ("Per le sessioni del telefono già presenti…", "Fatta quando"); invariant 13.
+
+**Change.** `background/takeout-import.js`: pure core `planTakeoutImport(events, existing,
+{ trackingStartedAt, backfillOldest })` → `{ add, update, skipped }` with counts per
+reason, and a writer.
+- **Events before `trackingStartedAt`** (the past):
+  - `yt-watch`: skipped when a session with the same `yt.videoId` starts within ±10 min (a
+    backfilled visit); otherwise added with `source: 'takeout'`, `device: 'unknown'`,
+    `timePrecision: 'exact'`, `category` "musica e podcast" candidates left to the
+    classifier.
+  - `search`: skipped when a session with the same `search.engine` and `search.query`
+    starts within ±10 min; otherwise added with `durationSec: 0`.
+  - `page`: added only when older than `backfillOldest` (newer days are covered by M9.1,
+    which knows the device), with `device: 'unknown'`.
+- **Events from `trackingStartedAt` on** (live recording exists): only `yt-watch` is used.
+  A `yt_account` session for the same video and day is **updated** with the exact start
+  (`start`, `end`, `day` if it changes, `timePrecision: 'exact'`; nothing else). A PC
+  session for the same video and day: skipped. Otherwise added as `device: 'phone'`,
+  `source: 'takeout'` (a video the 20-min sync missed, e.g. while the PC was off). Searches
+  and pages from this period are skipped.
+- **Durations** (added sessions only): events sorted by time within each device; a video
+  lasts until the next event, capped at 20 min; a page until the next event, capped at
+  5 min, 1 min for the last of a series; a search 0.
+- **Ids**: `takeout-<hash of sourceKey>`, with a small pure string hash added to
+  `shared/utils.js` and tested for stability.
+- Writer: classifier, `applyPrivacy`, `bulkPut` in batches of 1,000, then the resumable
+  summary recomputation; progress in `meta.takeoutImport`; driven by a `takeout-import`
+  message from the dashboard, which receives progress messages.
+
+**Blast radius.** New module and its test; the service worker's message handling.
+
+**Done when.** `npm test` passes with `tests/takeout-import.test.js` covering every rule
+above with fixed sessions, plus: planning the same events twice against the result of the
+first gives zero `add` and zero `update`; an update changes only `start`, `end`, `day` and
+`timePrecision`.
+
+### M9.4 — "Importa dati passati" in Impostazioni, and the unknown device in every view
+
+**Spec.** A2 (Impostazioni page, Takeout instructions); B5.
+
+**Change.**
+- In "Impostazioni", a section "Importa dati passati":
+  - "Cronologia di Chrome di questo PC": the M9.1 state (period covered, number of visits)
+    and a button "Importa di nuovo".
+  - "Google Takeout": buttons "Scegli la cartella Takeout" (`<input type="file"
+    webkitdirectory>`) and "Scegli i file" (`multiple`, `.json`). Every file is read and
+    detected (M9.2); a table lists each file with its detected kind, number of records and
+    date range, "non riconosciuto" for unknown files, and for HTML files the message
+    "File in formato HTML: rifai l'esportazione scegliendo il formato JSON". A button
+    "Importa" runs M9.3 with a progress bar; the result shows the counts added, updated and
+    skipped and the period covered. Files over 300 MB are refused with a message in
+    Italian.
+  - Step-by-step instructions in Italian: takeout.google.com → "Deseleziona tutto" →
+    "YouTube e YouTube Music" (only "cronologia", format JSON) → "Chrome" → "Le mie
+    attività" (format JSON) → create the export → download and extract the zip → choose
+    the extracted folder here. Plus how to check YouTube's auto-delete setting at
+    myactivity.google.com.
+- `device: 'unknown'` in every view: label "Sconosciuto"; the "Oggi" timeline gets a third
+  lane "Sconosciuto" only on days that have such sessions; Explore's device filter gains
+  "sconosciuto"; the journal writes "dispositivo sconosciuto".
+- "Settimana / Mese" gets a period picker that reaches any past month with data.
+
+**Blast radius.** `dashboard/*`, the journal's device wording, Explore's device filter.
+
+**Done when.** Both gates pass and an e2e test uses `setInputFiles` on "Scegli i file" with
+the synthetic Takeout fixtures, imports, asserts the counts shown equal what
+`planTakeoutImport` gives for the same data, imports the same files again and asserts the
+session count is unchanged, and opens "Settimana / Mese" on the fixtures' month.
+
+### M9.5 — DECISION GATE: validate the import on the owner's real Takeout export
+
+**Problem.** The parsers have only seen synthetic files; the real files' shape, language
+and size are the risk. Only the owner can provide a real export, and it is personal data
+(invariant 7).
+
+**Change.**
+1. If `tests/fixtures/private/takeout/` does not exist or holds no `.json` file (searched
+   recursively): **stop** and ask the owner, in the report, to extract their Takeout zip
+   into that folder (subfolders allowed), then answer. This is the owner's decision: the
+   arbiter must escalate it, not answer it. Change nothing else while waiting.
+2. When it exists: run detection and parsing on every JSON file in it; adapt
+   `shared/takeout.js` to what the real files contain; add `tests/takeout-real.test.js`,
+   which skips when the folder is absent and otherwise asserts: every file detected as a
+   known kind or reported as ignored with a reason; at least one `yt-watch` event; every
+   `videoId` 11 characters; every time a valid date not in the future; planning an import
+   against an empty database twice yields identical ids. Add every structural difference
+   found to "Differences from the spec" in the README, described by structure only.
+3. In the report, give only counts (events per kind and per year, oldest and newest date,
+   skipped per reason), never titles, channels, queries or URLs.
+
+**Scope.** `shared/takeout.js`, `background/takeout-import.js`, the new test, README.
+Nothing under `tests/fixtures/private/` is added to git.
+
+**Done when.** Both gates pass with `tests/takeout-real.test.js` run (not skipped) on this
+machine; `git ls-files tests/fixtures/private` prints nothing; `MANUAL-CHECKS.md`:
+`## M9 — Dati passati` (open "Impostazioni" → "Importa dati passati"; check the period of
+the Chrome backfill; choose the Takeout folder and import; open "Settimana / Mese" on a
+month of a year ago; find in "Esplora" a video watched long ago).
+
+## 13. Progress ledger
 
 Ticked only when the commit exists. `phasekit status` shows this next to the git log.
 
@@ -881,3 +1090,8 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [ ] M8.1 Blacklist, solo dominio list and the single write filter
 - [ ] M8.2 Pause, retention and deletion
 - [ ] M8.3 Backup, import and reminder
+- [ ] M9.1 Backfill of this PC's Chrome history
+- [ ] M9.2 Takeout file detection and parsers
+- [ ] M9.3 Import engine: deduplication, durations, phone videos made exact
+- [ ] M9.4 Importa dati passati in Impostazioni, and the unknown device in every view
+- [ ] M9.5 DECISION GATE: validate the import on the owner's real Takeout export
