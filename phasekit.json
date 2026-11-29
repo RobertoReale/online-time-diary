@@ -63,6 +63,16 @@
     { "target": "M4.3", "tier": "standard" },
     { "target": "M4.4", "tier": "standard" },
     { "target": "M5.1", "tier": "standard" },
-    { "target": "M5.2", "tier": "standard" }
+    { "target": "M5.2", "tier": "standard" },
+    { "target": "M6.1", "tier": "standard" },
+    { "target": "M6.2", "tier": "hard" },
+    { "target": "M6.3", "tier": "standard" },
+    { "target": "M6.4", "tier": "standard" },
+    { "target": "M6.5", "tier": "hard", "note": "DECISION GATE: stops for the owner's saved history page unless tests/fixtures/private/feed-history-real.html exists" },
+    { "target": "M7.1", "tier": "standard" },
+    { "target": "M7.2", "tier": "standard" },
+    { "target": "M8.1", "tier": "standard" },
+    { "target": "M8.2", "tier": "standard" },
+    { "target": "M8.3", "tier": "standard" }
   ]
 }
