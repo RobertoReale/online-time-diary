@@ -9,8 +9,9 @@ account and no build step. The full specification, in Italian, is
 Status: PC tracking, no dashboard yet. The service worker records the time spent on the
 active tab of the focused Chrome window (see "Tab tracker" below) as sessions in the local
 database; the way to see them so far is the debug page (see "Debug page" below).
-`content/youtube.js` holds only the pure core of the YouTube content script so far (video
-id, title and channel, mode, watch counter); it does nothing in the page until task M2.2.
+On YouTube video pages, `content/youtube.js` follows the player and sends `yt-heartbeat`
+messages to the service worker (see "YouTube content script" below); the service worker does
+not record them yet (task M2.3).
 The popup the manifest names (`popup/popup.html`) arrives with a later task.
 
 ## Install in developer mode
@@ -71,7 +72,7 @@ background/
   sessions.js          pure "current activity" logic: open, checkpoint, close (midnight split), wake-up
   tracker.js           tab tracker: Chrome events and alarm → current activity → session records
 content/
-  youtube.js           YouTube content script: pure core (video id, metadata, mode, watch counter)
+  youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 shared/
@@ -84,7 +85,7 @@ tests/
   utils.test.js        unit tests for shared/utils.js
   sessions.test.js     unit tests for background/sessions.js
   tracker.test.js      unit tests for background/tracker.js, on a fake chrome.*
-  youtube-content.test.js  unit tests for the pure core of content/youtube.js
+  youtube-content.test.js  unit tests for content/youtube.js: pure core, heartbeats, start-up
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -96,6 +97,7 @@ tests/
     tracker.spec.js        three pages and tab switches give three sessions (±2 s); a Google search
     debug-page.spec.js     the debug page lists sessions newest first; "Salva ora", "Aggiorna"
     vendored-libs.spec.js  lib/ files load in Chromium at the pinned versions
+    youtube.spec.js        the fake watch page, played 5 s, sends heartbeats of its video
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -103,8 +105,7 @@ PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
-Later tasks add the rest of `background/` (sync modules, classifier, journal), the content
-script's code, the rest of `dashboard/`, `popup/` and the rest of `shared/`, following the spec's
+Later tasks add the rest of `background/` (sync modules, classifier, journal), the rest of `dashboard/`, `popup/` and the rest of `shared/`, following the spec's
 "Struttura delle cartelle".
 
 ## Tab tracker
@@ -129,6 +130,27 @@ Chrome was closed) is closed at its last-seen time. While `meta.paused` is set (
 the tracker reads it on every event and alarm, so a pause or its end takes effect within
 30 s, and an expired pause is removed. `self.diarioDebug.flush()` closes and writes the
 current activity, then opens a new one for the same tab.
+
+## YouTube content script
+
+`content/youtube.js` runs on `https://www.youtube.com/*` (spec B2). It notices video changes
+from YouTube's `yt-navigate-finish` event and, as a safety net, by checking `location.href`
+every second. It listens to the player (`#movie_player video`, else
+`video.html5-main-video`) for `play`, `playing`, `pause`, `ended`, `seeked` and
+`ratechange`, re-attaching when the element changes, and a 1 s timer feeds the watch
+counter, which counts only real playback without an ad. On a `/watch` or `/shorts` page it
+sends the runtime message
+
+```
+{ type: 'yt-heartbeat', ts, videoId, title, channel, channelUrl, isShort,
+  videoDurationSec, currentTime, playing, mode, watchedDeltaSec }
+```
+
+every 15 s while the video plays and at once on opening a video, play, pause, end, and a
+change of mode (`foreground` / `background_audio`). `watchedDeltaSec` is the time watched
+since the previous heartbeat, so a lost message loses at most 15 s; on a video change the
+previous video gets a last heartbeat with `playing: false` and its unsent time. While an ad
+shows, `currentTime` and `videoDurationSec` are null, since the element's are the ad's.
 
 ## Debug page
 

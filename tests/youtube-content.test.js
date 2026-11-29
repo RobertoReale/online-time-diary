@@ -183,13 +183,280 @@ test('the watch counter ignores a currentTime that is not a number yet', () => {
   assert.equal(counter.watchedSec, 2);
 });
 
+// --- Heartbeats ------------------------------------------------------------------------
+
+/** A snapshotPage() result for the fixture's video. */
+function snapshot({ playing = false, ended = false, ad = false, currentTime = 0, mode = 'foreground', title = 'Video di prova' } = {}) {
+  return {
+    metadata: { title, channel: 'Canale di prova', channelUrl: 'https://www.youtube.com/@canale-test' },
+    player: { playing, ended, ad, currentTime: ad ? null : currentTime, durationSec: ad ? null : 120 },
+    mode,
+  };
+}
+
+/** A heartbeat tracker whose messages land, as plain objects, in the returned array. */
+function trackerWithInbox() {
+  const sent = [];
+  const tracker = script.createHeartbeatTracker({ send: (message) => sent.push({ ...message }) });
+  return { tracker, sent };
+}
+
+/** Runs the 1 s timer from second `from` to second `to`, both included. */
+function runTimer(tracker, from, to, state) {
+  for (let s = from; s <= to; s += 1) {
+    tracker.update(at(s), snapshot({ currentTime: s, ...state }), 'timer');
+  }
+}
+
+const sum = (values) => values.reduce((total, value) => total + value, 0);
+
+test('opening a video sends a heartbeat at once, a page that is not a video sends nothing', () => {
+  const { tracker, sent } = trackerWithInbox();
+  tracker.navigate(at(0), null, false, snapshot());
+  tracker.update(at(1), snapshot({ playing: true }), 'play');
+  assert.equal(sent.length, 0);
+
+  tracker.navigate(at(2), 'test0000001', false, snapshot());
+  assert.deepEqual(sent, [
+    {
+      type: 'yt-heartbeat',
+      ts: at(2),
+      videoId: 'test0000001',
+      title: 'Video di prova',
+      channel: 'Canale di prova',
+      channelUrl: 'https://www.youtube.com/@canale-test',
+      isShort: false,
+      videoDurationSec: 120,
+      currentTime: 0,
+      playing: false,
+      mode: 'foreground',
+      watchedDeltaSec: 0,
+    },
+  ]);
+});
+
+test('while a video plays, a heartbeat goes out every 15 s with the watched time since the previous one', () => {
+  const { tracker, sent } = trackerWithInbox();
+  tracker.navigate(at(0), 'test0000001', false, snapshot());
+  tracker.update(at(1), snapshot({ playing: true, currentTime: 1 }), 'play');
+  runTimer(tracker, 2, 46, { playing: true });
+
+  assert.deepEqual(sent.map((m) => m.ts), [at(0), at(1), at(16), at(31), at(46)]);
+  assert.deepEqual(sent.map((m) => m.playing), [false, true, true, true, true]);
+  assert.deepEqual(sent.map((m) => m.watchedDeltaSec), [0, 0, 15, 15, 15]);
+  assert.ok(sent.every((m) => m.watchedDeltaSec <= 15), 'a lost message loses at most 15 s');
+});
+
+test('pause and end send at once, counting the time up to that moment; a paused video sends nothing periodic', () => {
+  const { tracker, sent } = trackerWithInbox();
+  tracker.navigate(at(0), 'test0000001', false, snapshot({ playing: true }));
+  runTimer(tracker, 1, 10, { playing: true });
+  tracker.update(at(10) + 500, snapshot({ currentTime: 10.5 }), 'pause');
+  runTimer(tracker, 11, 60, { playing: false, currentTime: 10.5 });
+
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].ts, at(10) + 500);
+  assert.equal(sent[1].playing, false);
+  assert.equal(sent[1].watchedDeltaSec, 10.5);
+
+  tracker.update(at(61), snapshot({ playing: true, currentTime: 10.5 }), 'play');
+  runTimer(tracker, 62, 70, { playing: true });
+  tracker.update(at(70) + 250, snapshot({ ended: true, currentTime: 120 }), 'ended');
+  assert.deepEqual(sent.slice(2).map((m) => [m.playing, m.watchedDeltaSec]), [[true, 0], [false, 9.25]]);
+});
+
+test('a mode change sends a heartbeat at once, even while paused', () => {
+  const { tracker, sent } = trackerWithInbox();
+  tracker.navigate(at(0), 'test0000001', false, snapshot());
+  runTimer(tracker, 1, 5, { mode: 'foreground' });
+  runTimer(tracker, 6, 10, { mode: 'background_audio' });
+  tracker.update(at(11), snapshot({ mode: 'foreground' }), 'mode');
+
+  assert.deepEqual(sent.map((m) => [m.ts, m.mode]), [
+    [at(0), 'foreground'],
+    [at(6), 'background_audio'],
+    [at(11), 'foreground'],
+  ]);
+});
+
+test('a video change closes the previous video with its unsent watched time, then opens the new one', () => {
+  const { tracker, sent } = trackerWithInbox();
+  tracker.navigate(at(0), 'test0000001', false, snapshot({ playing: true }));
+  runTimer(tracker, 1, 9, { playing: true });
+  tracker.navigate(at(10), 'short000001', true, snapshot({ playing: true, title: 'Short di prova' }));
+
+  assert.deepEqual(
+    sent.slice(1).map((m) => [m.videoId, m.title, m.isShort, m.playing, m.watchedDeltaSec]),
+    [
+      ['test0000001', 'Video di prova', false, false, 10],
+      ['short000001', 'Short di prova', true, true, 0],
+    ],
+  );
+  assert.equal(tracker.videoId, 'short000001');
+
+  tracker.navigate(at(20), null, false, snapshot({ playing: true }));
+  assert.deepEqual(sent.slice(3).map((m) => [m.videoId, m.watchedDeltaSec]), [['short000001', 10]]);
+  assert.equal(tracker.videoId, null);
+});
+
+test('time during an ad is not in watchedDeltaSec, and the sum of the deltas is the watched time', () => {
+  const { tracker, sent } = trackerWithInbox();
+  tracker.navigate(at(0), 'test0000001', false, snapshot({ playing: true }));
+  runTimer(tracker, 1, 20, { playing: true, ad: true });
+  runTimer(tracker, 21, 40, { playing: true });
+  tracker.update(at(40), snapshot({ currentTime: 30 }), 'pause');
+
+  assert.equal(sent[1].currentTime, null, "an ad's position is not the video's");
+  assert.equal(sum(sent.map((m) => m.watchedDeltaSec)), 19);
+});
+
+// --- snapshotPage ----------------------------------------------------------------------
+
+/** A page with the fixture's player: `video` fields and whether an ad shows. */
+function fakeWatchPage({ video, ad = false, visibilityState = 'visible', focused = true }) {
+  const player = { classList: { contains: (name) => name === 'ad-showing' && ad } };
+  return {
+    ...fakeDocument('Video di prova - YouTube', {
+      '#movie_player': player,
+      '#movie_player video': video,
+    }),
+    visibilityState,
+    hasFocus: () => focused,
+  };
+}
+
+test('snapshotPage reads the player, the ad and the mode of the page', () => {
+  const video = { paused: false, ended: false, currentTime: 12.5, duration: 120 };
+  const page = script.snapshotPage(fakeWatchPage({ video }));
+  assert.deepEqual({ ...page.player }, { playing: true, ended: false, ad: false, currentTime: 12.5, durationSec: 120 });
+  assert.equal(page.mode, 'foreground');
+  assert.equal(page.metadata.title, 'Video di prova');
+
+  const hidden = script.snapshotPage(fakeWatchPage({ video, ad: true, visibilityState: 'hidden' }));
+  assert.deepEqual({ ...hidden.player }, { playing: true, ended: false, ad: true, currentTime: null, durationSec: null });
+  assert.equal(hidden.mode, 'background_audio');
+
+  const loading = script.snapshotPage(fakeWatchPage({ video: { paused: true, ended: false, currentTime: 0, duration: Number.NaN } }));
+  assert.equal(loading.player.playing, false);
+  assert.equal(loading.player.durationSec, null);
+});
+
+test('findPlayer falls back to video.html5-main-video', () => {
+  const video = {};
+  assert.equal(script.findPlayer(fakeDocument('', { 'video.html5-main-video': video })), video);
+  assert.equal(script.findPlayer(fakeDocument('')), null);
+});
+
 // --- Start-up and fixture --------------------------------------------------------------
+
+/** Something with addEventListener, whose listeners a test can fire and count. */
+function fakeEventTarget(fields = {}) {
+  const listeners = new Map();
+  return Object.assign(fields, {
+    addEventListener(type, listener) {
+      listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+    },
+    removeEventListener(type, listener) {
+      listeners.set(type, (listeners.get(type) ?? []).filter((l) => l !== listener));
+    },
+    fire(type) {
+      for (const listener of listeners.get(type) ?? []) listener({ type });
+    },
+    listenerCount(type) {
+      return (listeners.get(type) ?? []).length;
+    },
+  });
+}
+
+/** The browser globals start() uses, around a fake watch page, with a manual clock. */
+function fakeBrowser(href) {
+  const clock = { ms: at(0) };
+  const timers = [];
+  const sent = [];
+  const video = fakeEventTarget({ paused: true, ended: false, currentTime: 0, duration: 120 });
+  const elements = { '#movie_player': { classList: { contains: () => false } }, '#movie_player video': video };
+  const document = fakeEventTarget({
+    title: 'Video di prova - YouTube',
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    querySelector: (selector) => elements[selector] ?? null,
+  });
+  const chrome = {
+    runtime: {
+      id: 'diario-test',
+      sendMessage: (message) => {
+        sent.push({ ...message });
+        return Promise.resolve();
+      },
+    },
+  };
+  const globals = {
+    chrome,
+    document,
+    window: fakeEventTarget(),
+    location: { href },
+    Date: { now: () => clock.ms },
+    setInterval: (callback, ms) => timers.push({ callback, ms }),
+    clearInterval: (id) => {
+      if (timers[id - 1]) timers[id - 1].cleared = true;
+    },
+  };
+  /** Advances the clock by `seconds`, firing the 1 s timer once per second. */
+  function runSeconds(seconds) {
+    for (let i = 0; i < seconds; i += 1) {
+      clock.ms += 1000;
+      for (const timer of timers) if (!timer.cleared) timer.callback();
+    }
+  }
+  return { globals, clock, timers, sent, video, elements, document, chrome, runSeconds };
+}
 
 test('the start-up is guarded by chrome.runtime.id, so loading without it is harmless', () => {
   assert.doesNotThrow(() => loadContentScript());
   assert.doesNotThrow(() => loadContentScript({ chrome: {} }));
-  assert.doesNotThrow(() => loadContentScript({ chrome: { runtime: { id: 'diario-test' } } }));
   assert.match(readFileSync(new URL('../content/youtube.js', import.meta.url), 'utf8'), /if \(globalThis\.chrome\?\.runtime\?\.id\) start\(\);/);
+});
+
+test('in the extension, the script follows the player and the navigation and sends heartbeats', () => {
+  const browser = fakeBrowser('https://www.youtube.com/watch?v=test0000001');
+  loadContentScript(browser.globals);
+  assert.deepEqual(browser.timers.map((t) => t.ms), [1000], 'one 1 s timer');
+  assert.deepEqual(browser.sent.map((m) => [m.videoId, m.playing]), [['test0000001', false]]);
+
+  browser.video.paused = false;
+  browser.video.fire('play');
+  browser.runSeconds(15);
+  assert.deepEqual(browser.sent.slice(1).map((m) => [m.playing, m.watchedDeltaSec]), [[true, 0], [true, 15]]);
+
+  // YouTube's own navigation event, to a Short.
+  browser.globals.location.href = 'https://www.youtube.com/shorts/short000001';
+  browser.document.fire('yt-navigate-finish');
+  assert.deepEqual(browser.sent.slice(3).map((m) => [m.videoId, m.isShort]), [['test0000001', false], ['short000001', true]]);
+
+  // The safety net: a URL change with no event is seen within a second.
+  browser.globals.location.href = 'https://www.youtube.com/watch?v=test0000002';
+  browser.runSeconds(1);
+  assert.deepEqual(browser.sent.slice(5).map((m) => m.videoId), ['short000001', 'test0000002']);
+
+  // A new <video> element gets the listeners, the old one loses them.
+  const next = fakeEventTarget({ paused: true, ended: false, currentTime: 0, duration: 60 });
+  browser.elements['#movie_player video'] = next;
+  browser.runSeconds(1);
+  for (const type of ['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange']) {
+    assert.equal(browser.video.listenerCount(type), 0, type);
+    assert.equal(next.listenerCount(type), 1, type);
+  }
+  browser.video.fire('pause');
+  const before = browser.sent.length;
+  next.fire('pause');
+  assert.equal(browser.sent.length, before + 1);
+  assert.equal(browser.sent.at(-1).videoDurationSec, 60);
+
+  // An orphaned script (extension reloaded) stops instead of throwing.
+  delete browser.chrome.runtime.id;
+  assert.doesNotThrow(() => next.fire('pause'));
+  assert.ok(browser.timers.every((t) => t.cleared));
+  assert.equal(next.listenerCount('pause'), 0);
 });
 
 test('the fake YouTube page has the structure the content script reads', () => {
