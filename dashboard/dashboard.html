@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Diario Attività</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <!-- Chart.js as a classic script (global Chart); the module below runs after it. -->
+  <script src="../lib/chart.umd.js"></script>
+  <script type="module" src="dashboard.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Diario Attività</h1>
+    <nav class="views-nav" aria-label="Viste">
+      <a href="#oggi" data-view="oggi">Oggi</a>
+      <a href="#settimana" data-view="settimana">Settimana / Mese</a>
+      <a href="#esplora" data-view="esplora">Esplora</a>
+      <a href="#categorie" data-view="categorie">Categorie</a>
+      <a href="#diario" data-view="diario">Diario</a>
+      <a href="#impostazioni" data-view="impostazioni">Impostazioni</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="view" id="view-oggi" data-view="oggi" aria-labelledby="oggi-title">
+      <div class="view-head">
+        <h2 id="oggi-title">Oggi</h2>
+        <span id="today-date" class="muted"></span>
+        <span id="today-status" class="muted status" role="status"></span>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label">Tempo totale</span>
+          <span class="stat-value" id="stat-total">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">PC / telefono</span>
+          <span class="stat-value" id="stat-devices">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Minuti YouTube guardati</span>
+          <span class="stat-value" id="stat-youtube">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Numero di video</span>
+          <span class="stat-value" id="stat-videos">–</span>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="timeline-title">
+        <h3 id="timeline-title">Le 24 ore</h3>
+        <div class="timeline" id="timeline">
+          <span class="lane-label">PC</span>
+          <div class="lane-track" data-lane="pc"></div>
+          <span class="lane-label">Telefono</span>
+          <div class="lane-track" data-lane="phone"></div>
+          <span></span>
+          <div class="hour-axis" id="hour-axis"></div>
+        </div>
+      </section>
+
+      <div class="cards">
+        <section class="card" aria-labelledby="categories-title">
+          <h3 id="categories-title">Per categoria</h3>
+          <div class="chart-box" id="category-chart-box">
+            <canvas id="category-chart" aria-label="Tempo per categoria" role="img"></canvas>
+          </div>
+          <p class="empty" id="category-empty" hidden>Nessuna attività registrata oggi.</p>
+        </section>
+
+        <section class="card" aria-labelledby="sites-title">
+          <h3 id="sites-title">Siti principali</h3>
+          <ol class="ranking" id="top-sites"></ol>
+        </section>
+
+        <section class="card" aria-labelledby="youtube-top-title">
+          <h3 id="youtube-top-title">Video e canali principali</h3>
+          <h4 id="videos-title">Video</h4>
+          <ol class="ranking" id="top-videos" aria-labelledby="videos-title"></ol>
+          <h4 id="channels-title">Canali</h4>
+          <ol class="ranking" id="top-channels" aria-labelledby="channels-title"></ol>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="sessions-title">
+        <h3 id="sessions-title">Sessioni di oggi</h3>
+        <div class="table-wrap">
+          <table class="sessions">
+            <thead>
+              <tr>
+                <th>Orario</th>
+                <th>Durata</th>
+                <th>Dispositivo</th>
+                <th>Categoria</th>
+                <th>Pagina</th>
+              </tr>
+            </thead>
+            <tbody id="session-list"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="view" data-view="settimana" aria-labelledby="settimana-title" hidden>
+      <h2 id="settimana-title">Settimana / Mese</h2>
+      <p class="coming">In arrivo</p>
+    </section>
+    <section class="view" data-view="esplora" aria-labelledby="esplora-title" hidden>
+      <h2 id="esplora-title">Esplora</h2>
+      <p class="coming">In arrivo</p>
+    </section>
+    <section class="view" data-view="categorie" aria-labelledby="categorie-title" hidden>
+      <h2 id="categorie-title">Categorie</h2>
+      <p class="coming">In arrivo</p>
+    </section>
+    <section class="view" data-view="diario" aria-labelledby="diario-title" hidden>
+      <h2 id="diario-title">Diario</h2>
+      <p class="coming">In arrivo</p>
+    </section>
+    <section class="view" data-view="impostazioni" aria-labelledby="impostazioni-title" hidden>
+      <h2 id="impostazioni-title">Impostazioni</h2>
+      <p class="coming">In arrivo</p>
+    </section>
+  </main>
+</body>
+</html>

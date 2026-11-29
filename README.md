@@ -6,12 +6,14 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking with YouTube in detail, no dashboard yet. The service worker records
-the time spent on the active tab of the focused Chrome window (see "Tab tracker" below) and,
-from the heartbeats of `content/youtube.js`, every YouTube video watched on the PC (see
-"YouTube content script" and "YouTube sessions" below) as sessions in the local database;
-the way to see them so far is the debug page (see "Debug page" below).
-The popup the manifest names (`popup/popup.html`) arrives with a later task.
+Status: PC tracking with YouTube in detail, and the dashboard's "Oggi" view. The service
+worker records the time spent on the active tab of the focused Chrome window (see "Tab
+tracker" below) and, from the heartbeats of `content/youtube.js`, every YouTube video
+watched on the PC (see "YouTube content script" and "YouTube sessions" below) as sessions
+in the local database. The dashboard shows today's data (see "Dashboard" below); the debug
+page lists the raw sessions (see "Debug page" below). The dashboard's other views say "In
+arrivo" until their tasks. The popup the manifest names (`popup/popup.html`) arrives with a
+later task, and so does the toolbar button's link to the dashboard.
 
 ## Install in developer mode
 
@@ -75,9 +77,13 @@ background/
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
+  dashboard.html, dashboard.js, dashboard.css
+                       dashboard: navigation between the six views, the "Oggi" view
+  today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
+  categories.js        the categories of spec B4 and their fixed colours
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
@@ -89,6 +95,7 @@ tests/
   yt-meta.test.js      unit tests for background/yt-meta.js, with a stubbed request function
   summary.test.js      unit tests for background/summary.js: hours, devices, overlap, YouTube, throttle
   youtube-content.test.js  unit tests for content/youtube.js: pure core, heartbeats, start-up
+  today-model.test.js  unit tests for dashboard/today-model.js and shared/categories.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -103,6 +110,7 @@ tests/
     youtube.spec.js        the fake watch page: heartbeats; play/pause/play gives one session (±2 s);
                            a video behind another page is background_audio; no tab session for /watch
     summary.spec.js        a write stores the day's summary and sends data-changed, once per 5 s
+    dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the six views
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -110,7 +118,8 @@ PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
-Later tasks add the rest of `background/` (sync modules, classifier, journal), the rest of `dashboard/`, `popup/` and the rest of `shared/`, following the spec's
+Later tasks add the rest of `background/` (sync modules, classifier, journal), the other
+views of the dashboard, `popup/` and the rest of `shared/`, following the spec's
 "Struttura delle cartelle".
 
 ## Tab tracker
@@ -219,6 +228,37 @@ a sleep. Then it sends `{ type: 'data-changed', day }` for those days with
 worker when it is idle. A write inside the 5 s still updates the summary but sends no
 message; pages refresh on their own every 30 s as a safety net (spec B5). With no
 extension page open nobody receives the message, which is normal.
+
+## Dashboard
+
+`chrome-extension://<id>/dashboard/dashboard.html`. The toolbar button does not link to it
+yet: that comes with the popup. A navigation bar switches between the six views of spec
+B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazioni". Each
+view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
+`#impostazioni`, after `dashboard.html`), and anything after a `?` is kept for Esplora's
+filters. Only "Oggi" is built; the others say "In arrivo".
+
+"Oggi" reads today's sessions and stored summary straight from the database, in one
+transaction. A day stored before the summaries existed gets its summary computed with
+`computeDaySummary`. The view shows:
+
+- four numbers: total time, PC / phone time, minutes of YouTube watched, number of videos
+  (Shorts are not counted here);
+- a 24-hour timeline with a "PC" lane and a "Telefono" lane. Each session of the day is
+  one block on its device's lane, coloured by its category. A video in the background is
+  drawn as a thinner strip over the lower part of the page in front that it overlaps.
+  Sessions of an `unknown` device have no lane;
+- the bars by category (Chart.js, minutes), the top sites, and the top videos and
+  channels (10 of each);
+- the chronological list of the day's sessions.
+
+The page redraws when the service worker sends `{ type: 'data-changed', day }` for today,
+and every 30 s as a safety net, without reloading. Light and dark follow the system
+setting (`prefers-color-scheme`), the chart included. What the view shows is computed by
+the pure `dashboard/today-model.js`, which is tested in node. Each category has one fixed
+colour, defined once in `shared/categories.js`, the same in every view and in both
+schemes. That file holds only the names and colours of spec B4's categories for now; the
+classification rules come with M4.
 
 ## Debug page
 
