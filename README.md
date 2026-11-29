@@ -58,6 +58,7 @@ playwright.config.js   end-to-end test configuration (test tooling only)
 background/
   service-worker.js    service worker entry: opens the database, defines self.diarioDebug
   db.js                Dexie schema (version 1, frozen) and access helpers
+  sessions.js          pure "current activity" logic: open, checkpoint, close (midnight split), wake-up
 content/
   youtube.js           YouTube content script (empty until task M2.1)
 shared/
@@ -68,6 +69,7 @@ lib/
 tests/
   invariants.test.js   guards for the invariants of PLAN.md section 2
   utils.test.js        unit tests for shared/utils.js
+  sessions.test.js     unit tests for background/sessions.js
   e2e/
     harness.js             Playwright fixtures with the extension loaded, routeFixtures()
     smoke.spec.js          the service worker starts silently; database name, version, tables
