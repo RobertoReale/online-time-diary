@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Diario Attività</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <main class="popup">
+    <header class="popup-head">
+      <h1>Diario Attività</h1>
+      <span class="badge-label muted" id="popup-day">Oggi</span>
+    </header>
+
+    <section class="stats" aria-label="Riepilogo di oggi">
+      <div class="stat">
+        <span class="stat-label">Tempo totale di oggi</span>
+        <span class="stat-value" id="popup-total">–</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Categoria principale</span>
+        <span class="stat-value category-value">
+          <span class="category-swatch" id="popup-top-category-color" hidden></span>
+          <span id="popup-top-category">–</span>
+        </span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Minuti YouTube di oggi</span>
+        <span class="stat-value" id="popup-youtube">–</span>
+      </div>
+    </section>
+
+    <section class="pause-card" aria-labelledby="pause-title">
+      <div class="pause-head">
+        <h2 id="pause-title">Pausa</h2>
+        <span class="pause-status muted" id="pause-status" role="status">–</span>
+      </div>
+      <div class="pause-actions">
+        <button type="button" class="btn" id="pause-hour">1 ora</button>
+        <button type="button" class="btn" id="pause-tomorrow">Fino a domani</button>
+        <button type="button" class="btn" id="pause-resume" disabled>Riprendi</button>
+      </div>
+    </section>
+
+    <button type="button" class="btn btn-primary" id="open-dashboard">Apri dashboard</button>
+  </main>
+</body>
+</html>
