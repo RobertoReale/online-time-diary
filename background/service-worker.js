@@ -5,6 +5,7 @@
 import { db, getMeta } from './db.js';
 import { createTracker } from './tracker.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
+import { computeDaySummary, createDataChangedNotifier } from './summary.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
 // extension's errors instead of at the first write.
@@ -18,27 +19,82 @@ function oembedRequest(url, init) {
   return url.startsWith('https://www.youtube.com/oembed?') ? fetch(url, init) : Promise.reject(new Error(`refused: ${url}`));
 }
 
-/** Writes session records, and the ytSeen row of every video and day among them (spec B2). */
-function putSessions(records) {
-  return db.transaction('rw', db.sessions, db.ytSeen, async () => {
+// The `data-changed` message (spec B5), at most once every 5 s; the time of the last one is
+// kept in chrome.storage.session. It is not awaited: with no extension page open nobody
+// receives it, which is normal, and a page that never answers must not hold the writes up.
+const notifyDataChanged = createDataChangedNotifier({
+  storage: chrome.storage.session,
+  send: (message) => {
+    chrome.runtime.sendMessage(message).catch(() => {});
+  },
+});
+
+/**
+ * Recomputes and stores the summary of each of `days` from its sessions (spec, "Riepilogo
+ * giornaliero"). Called inside the write's transaction, so the summary and the sessions
+ * change together and two writes cannot store their summaries out of order.
+ */
+async function refreshSummaries(days) {
+  for (const day of days) {
+    const sessions = await db.sessions.where('day').equals(day).toArray();
+    await db.summaries.put(computeDaySummary(day, sessions));
+  }
+}
+
+/** Tells the open extension pages that `days` changed; a failure here never fails a write. */
+async function announce(days) {
+  try {
+    await notifyDataChanged([...days]);
+  } catch (error) {
+    console.error('Diario Attività: impossibile avvisare le pagine del cambiamento.', error);
+  }
+}
+
+function daysOf(records) {
+  return new Set(records.map((record) => record.day));
+}
+
+/**
+ * Writes session records, with the ytSeen row of every video and day among them (spec B2)
+ * when `ytSeen` is true, then the summaries of their days, and announces those days. Today
+ * is among them whenever the tracker writes; a session closed across midnight, or after a
+ * sleep, also touches the day before, whose stored summary would otherwise stay behind.
+ */
+async function writeSessions(records, { ytSeen = false } = {}) {
+  const days = daysOf(records);
+  await db.transaction('rw', db.sessions, db.ytSeen, db.summaries, async () => {
     await db.sessions.bulkPut(records);
-    const seen = ytSeenEntries(records);
+    const seen = ytSeen ? ytSeenEntries(records) : [];
     if (seen.length > 0) await db.ytSeen.bulkPut(seen);
+    await refreshSummaries(days);
   });
+  await announce(days);
+}
+
+/** The tracker's write. */
+function putSessions(records) {
+  return writeSessions(records, { ytSeen: true });
 }
 
 /** Fills the title and channel the stored sessions of a video lack; known values stay. */
-function fillVideoMeta(videoId, meta) {
-  return db.sessions
-    .where('yt.videoId')
-    .equals(videoId)
-    .modify((session) => {
-      const known = { title: session.title || null, channel: session.yt.channel, channelUrl: session.yt.channelUrl };
-      const filled = fillMeta(known, meta);
-      session.title = filled.title ?? '';
-      session.yt.channel = filled.channel;
-      session.yt.channelUrl = filled.channelUrl;
-    });
+async function fillVideoMeta(videoId, meta) {
+  const days = new Set();
+  await db.transaction('rw', db.sessions, db.summaries, async () => {
+    await db.sessions
+      .where('yt.videoId')
+      .equals(videoId)
+      .modify((session) => {
+        const known = { title: session.title || null, channel: session.yt.channel, channelUrl: session.yt.channelUrl };
+        const filled = fillMeta(known, meta);
+        session.title = filled.title ?? '';
+        session.yt.channel = filled.channel;
+        session.yt.channelUrl = filled.channelUrl;
+        days.add(session.day);
+      });
+    // The channel names of the YouTube block (topChannels) may have changed.
+    await refreshSummaries(days);
+  });
+  await announce(days);
 }
 
 // The tracker: tabs (spec B1) and YouTube videos (B2). Its listeners are added now, while
@@ -91,9 +147,18 @@ self.diarioDebug = {
     return db.ytSeen.toArray();
   },
 
-  /** Stores the given session records as they are; a record with an existing id replaces it. */
+  /**
+   * Stores the given session records as they are; a record with an existing id replaces
+   * it. Like every write, it recomputes the summaries of their days and sends
+   * `data-changed` (throttled).
+   */
   async seed(sessions) {
-    await db.sessions.bulkPut(sessions);
+    await writeSessions(sessions);
+  },
+
+  /** The stored summary of `day` (`YYYY-MM-DD`), or undefined. */
+  summary(day) {
+    return db.summaries.get(day);
   },
 
   /** Empties every table of the database. */

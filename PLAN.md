@@ -860,7 +860,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M2.1 Fake YouTube page and the content script's pure core
 - [x] M2.2 Content script runtime: player, navigation, heartbeats
 - [x] M2.3 YouTube sessions in the service worker
-- [ ] M3.1 Daily summary and the data-changed message
+- [x] M3.1 Daily summary and the data-changed message
 - [ ] M3.2 Dashboard shell and the Oggi view
 - [ ] M3.3 YouTube view for today
 - [ ] M3.4 Settimana / Mese view, YouTube included
