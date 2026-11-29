@@ -179,6 +179,144 @@ test('"Oggi" shows the summary of the seeded day and redraws on data-changed wit
   expect(errors).toEqual([]);
 });
 
+/**
+ * Today's YouTube on both devices: on the PC a video, a Short and a video in the
+ * background behind a page; on the phone the same video again and two Shorts, one of them
+ * the PC's; two YouTube searches (seeded in reverse order) and a Google search.
+ */
+function youtubeDay() {
+  const today = new Date();
+  const at = (hours, minutes) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hours, minutes).getTime();
+  const day = localDay(at(0, 0));
+  const session = (id, start, end, fields = {}) => ({
+    id,
+    start,
+    end,
+    durationSec: Math.round((end - start) / 1000),
+    day,
+    device: 'pc',
+    source: 'tab',
+    url: `https://${id}.test/`,
+    domain: `${id}.test`,
+    title: `Pagina ${id}`,
+    mode: 'foreground',
+    timePrecision: 'exact',
+    estimated: false,
+    category: 'studio',
+    categorySource: 'default',
+    yt: null,
+    search: null,
+    updatedAt: end,
+    ...fields,
+  });
+  const video = (id, start, end, yt, fields = {}) =>
+    session(id, start, end, {
+      source: 'youtube',
+      url: yt.isShort ? `https://www.youtube.com/shorts/${yt.videoId}` : `https://www.youtube.com/watch?v=${yt.videoId}`,
+      domain: 'youtube.com',
+      title: `Video ${yt.videoId}`,
+      category: 'intrattenimento',
+      yt: { channel: 'Canale Uno', channelUrl: '/@uno', isShort: false, maxPositionSec: yt.watchedSec, ...yt },
+      ...fields,
+    });
+  const search = (id, start, end, engine, query, fields = {}) =>
+    session(id, start, end, {
+      url:
+        engine === 'youtube'
+          ? `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`
+          : `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+      domain: engine === 'youtube' ? 'youtube.com' : 'google.com',
+      title: engine === 'youtube' ? `YouTube · ricerca: ${query}` : `${query} - Cerca con Google`,
+      search: { engine, query },
+      ...fields,
+    });
+  const phone = { device: 'phone', source: 'yt_account', timePrecision: 'approx' };
+  return {
+    day,
+    sessions: [
+      // The ids sort the other way round from the times, and the database returns a day's
+      // sessions in id order: only sorting by time puts these two right.
+      search('search-1', at(19, 55), at(19, 57), 'youtube', 'ricetta pane', { device: 'phone', source: 'chrome_sync' }),
+      search('search-2', at(9, 40), at(9, 42), 'youtube', 'lezione chitarra'),
+      search('search-google', at(9, 50), at(9, 51), 'google', 'meteo domani'),
+      video('pc-video', at(10, 0), at(10, 20), { videoId: 'vid1', videoDurationSec: 1260, watchedSec: 1190 }),
+      video('pc-short', at(10, 20), at(10, 21), { videoId: 'short1', isShort: true, videoDurationSec: 50, watchedSec: 45 }),
+      session('pc-page', at(11, 0), at(11, 20)),
+      video(
+        'pc-background',
+        at(11, 0),
+        at(11, 10),
+        { videoId: 'vid2', channel: 'Canale Due', videoDurationSec: 3000, watchedSec: 540 },
+        { mode: 'background_audio' },
+      ),
+      video('phone-video', at(20, 0), at(20, 15), { videoId: 'vid1', videoDurationSec: 1260, watchedSec: 870 }, phone),
+      video('phone-short-1', at(20, 15), at(20, 16), { videoId: 'short2', isShort: true, videoDurationSec: 55, watchedSec: 50 }, phone),
+      video('phone-short-2', at(20, 16), at(20, 17), { videoId: 'short1', isShort: true, videoDurationSec: 50, watchedSec: 40 }, phone),
+    ],
+  };
+}
+
+test('the YouTube section of "Oggi" splits minutes and Shorts by device and lists the searches in time order', async ({
+  context,
+  serviceWorker,
+  extensionId,
+}) => {
+  await awayFromMidnight();
+  const { day, sessions } = youtubeDay();
+  await serviceWorker.evaluate((records) => self.diarioDebug.seed(records), sessions);
+  const summary = computeDaySummary(day, sessions);
+  // 1190 + 45 + 540 s on the PC, 870 + 50 + 40 on the phone; Shorts short1 and short2.
+  expect(summary.youtube.watchedSec).toBe(1775 + 960);
+  expect(summary.youtube.shorts).toBe(2);
+
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto(`chrome-extension://${extensionId}/dashboard/dashboard.html`);
+
+  const cell = (metric, device) => page.locator(`#yt-numbers tr[data-metric="${metric}"] td[data-device="${device}"]`);
+  await expect(page.locator('#yt-numbers tbody th')).toHaveText(['Minuti guardati', 'Video', 'Shorts', 'Minuti in sottofondo']);
+  await expect(page.locator('#yt-numbers thead th')).toHaveText(['Valore', 'PC', 'Telefono', 'Totale']);
+
+  // Minutes watched per device: 1775 s is 30 min, 960 s is 16 min.
+  await expect(cell('watched', 'pc')).toHaveText('30 min');
+  await expect(cell('watched', 'phone')).toHaveText('16 min');
+  await expect(cell('watched', 'total')).toHaveText(`${Math.round(summary.youtube.watchedSec / 60)} min`);
+  await expect(cell('watched', 'pc')).toHaveAttribute('data-value', '30');
+  await expect(cell('watched', 'phone')).toHaveAttribute('data-value', '16');
+
+  // Shorts: one on the PC, two on the phone, two distinct in the day (short1 on both).
+  await expect(cell('shorts', 'pc')).toHaveText('1');
+  await expect(cell('shorts', 'phone')).toHaveText('2');
+  await expect(cell('shorts', 'total')).toHaveText(String(summary.youtube.shorts));
+  await expect(cell('videos', 'pc')).toHaveText('2');
+  await expect(cell('videos', 'phone')).toHaveText('1');
+  await expect(cell('videos', 'total')).toHaveText(String(summary.youtube.videos));
+  await expect(cell('background', 'pc')).toHaveText('10 min');
+  await expect(cell('background', 'phone')).toHaveText('0 min');
+
+  // The two YouTube searches in time order, not in the order they were written; the Google
+  // search is not one of them.
+  await expect(page.locator('#yt-searches li')).toHaveCount(2);
+  await expect(page.locator('#yt-searches li .time')).toHaveText(['09:40', '19:55']);
+  await expect(page.locator('#yt-searches li .name')).toHaveText([/^lezione chitarra PC$/, /^ricetta pane Telefono$/]);
+
+  // Channels by time, the longest videos by their length, playback by hour.
+  await expect(page.locator('#yt-channels li .name')).toHaveText([/^Canale Uno/, /^Canale Due/]);
+  await expect(page.locator('#yt-longest li .name')).toHaveText([/^Video vid2/, /^Video vid1/, /^Video short2/, /^Video short1/]);
+  await expect(page.locator('#yt-longest li .time').first()).toHaveText('50 min');
+  const hours = await page.evaluate(() => Chart.getChart(document.getElementById('yt-hour-chart')).data.datasets[0].data);
+  expect(hours).toHaveLength(24);
+  expect(hours[10]).toBe(20.6);
+  expect(hours[11]).toBe(9);
+  expect(hours[20]).toBe(16);
+  expect(hours.reduce((sum, minutes) => sum + minutes, 0)).toBeCloseTo(45.6, 5);
+  expect(errors).toEqual([]);
+});
+
 test('the navigation bar has the six views; those not built yet say "In arrivo"', async ({
   context,
   extensionId,
@@ -200,6 +338,9 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   await expect(page.locator('#stat-videos')).toHaveText('0');
   await expect(page.locator('#session-list')).toHaveText('Nessuna sessione registrata oggi.');
   await expect(page.locator('#category-empty')).toBeVisible();
+  await expect(page.locator('#yt-numbers td[data-device="total"]')).toHaveText(['0 min', '0', '0', '0 min']);
+  await expect(page.locator('#yt-searches')).toHaveText('Nessuna ricerca su YouTube oggi.');
+  await expect(page.locator('#yt-hour-empty')).toBeVisible();
 
   for (const name of VIEW_NAMES.slice(1)) {
     await links.filter({ hasText: name }).click();

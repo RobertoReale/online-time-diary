@@ -85,6 +85,44 @@
         </section>
       </div>
 
+      <section class="card" id="youtube" aria-labelledby="youtube-title">
+        <h3 id="youtube-title">YouTube</h3>
+        <div class="table-wrap">
+          <table class="yt-numbers" id="yt-numbers">
+            <thead>
+              <tr>
+                <th scope="col"><span class="visually-hidden">Valore</span></th>
+                <th scope="col">PC</th>
+                <th scope="col">Telefono</th>
+                <th scope="col">Totale</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="yt-parts">
+          <div class="yt-part">
+            <h4 id="yt-channels-title">Canali principali</h4>
+            <ol class="ranking" id="yt-channels" aria-labelledby="yt-channels-title"></ol>
+          </div>
+          <div class="yt-part">
+            <h4 id="yt-longest-title">Video più lunghi</h4>
+            <ol class="ranking" id="yt-longest" aria-labelledby="yt-longest-title"></ol>
+          </div>
+          <div class="yt-part">
+            <h4 id="yt-searches-title">Ricerche su YouTube</h4>
+            <ol class="ranking" id="yt-searches" aria-labelledby="yt-searches-title"></ol>
+          </div>
+        </div>
+
+        <h4 id="yt-hours-title" class="yt-hours-title">Video guardati per ora</h4>
+        <div class="chart-box yt-hours-box" id="yt-hour-chart-box">
+          <canvas id="yt-hour-chart" aria-labelledby="yt-hours-title" role="img"></canvas>
+        </div>
+        <p class="empty" id="yt-hour-empty" hidden>Nessun video guardato oggi.</p>
+      </section>
+
       <section class="card" aria-labelledby="sessions-title">
         <h3 id="sessions-title">Sessioni di oggi</h3>
         <div class="table-wrap">
