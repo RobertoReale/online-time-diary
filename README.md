@@ -60,11 +60,14 @@ background/
   db.js                Dexie schema (version 1, frozen) and access helpers
 content/
   youtube.js           YouTube content script (empty until task M2.1)
+shared/
+  utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
 tests/
   invariants.test.js   guards for the invariants of PLAN.md section 2
+  utils.test.js        unit tests for shared/utils.js
   e2e/
     harness.js             Playwright fixtures with the extension loaded, routeFixtures()
     smoke.spec.js          the service worker starts silently; database name, version, tables
@@ -78,7 +81,7 @@ MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
 Later tasks add the rest of `background/` (tracker and pure logic), the content script's
-code, `dashboard/`, `popup/` and `shared/`, following the spec's "Struttura delle
+code, `dashboard/`, `popup/` and the rest of `shared/`, following the spec's "Struttura delle
 cartelle".
 
 ## Database
