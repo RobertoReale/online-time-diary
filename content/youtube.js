@@ -121,10 +121,229 @@ function createWatchCounter() {
   };
 }
 
+// --- Heartbeats ----------------------------------------------------------------------
+
+/** While a video plays, a heartbeat goes out at least this often (spec B2). */
+const HEARTBEAT_INTERVAL_MS = 15_000;
+
+/** Seconds rounded to the millisecond, so heartbeats carry no float noise. */
+function roundSec(sec) {
+  return Math.round(sec * 1000) / 1000;
+}
+
+/** True for a `/shorts/<id>` URL. */
+function isShortUrl(href) {
+  try {
+    return new URL(href).pathname.startsWith('/shorts/');
+  } catch {
+    return false;
+  }
+}
+
+/** The page's `<video>`: `#movie_player video`, else `video.html5-main-video` (spec B2). */
+function findPlayer(doc) {
+  return doc.querySelector('#movie_player video') ?? doc.querySelector('video.html5-main-video');
+}
+
+/**
+ * What a heartbeat reports about the page `doc` right now: `{ metadata, player, mode }`.
+ * `player` is `{ playing, ended, ad, currentTime, durationSec }`; while an ad shows, the
+ * element's position and duration are the ad's, so both are null.
+ */
+function snapshotPage(doc) {
+  const video = findPlayer(doc);
+  const ad = Boolean(doc.querySelector('#movie_player')?.classList.contains('ad-showing'));
+  const finite = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
+  const player = video
+    ? {
+        playing: !video.paused && !video.ended,
+        ended: Boolean(video.ended),
+        ad,
+        currentTime: ad ? null : finite(video.currentTime),
+        durationSec: ad ? null : finite(video.duration),
+      }
+    : { playing: false, ended: false, ad, currentTime: null, durationSec: null };
+  return {
+    metadata: readMetadata(doc),
+    player,
+    mode: computeMode(doc.visibilityState, doc.hasFocus()),
+  };
+}
+
+/**
+ * Decides when the content script tells the service worker about the current video
+ * (spec B2, "Messaggi al service worker"). It never touches the page: the caller passes
+ * the time and a `snapshotPage()` result, and `send(message)` delivers a heartbeat.
+ *
+ * - `navigate(nowMs, videoId, isShort, snapshot)`: the page now shows `videoId` (null
+ *   when it is not a video). On a change, the previous video gets a last heartbeat with
+ *   its unsent watched time, then the new one gets its first.
+ * - `update(nowMs, snapshot, reason)`: `reason` is 'timer' (the 1 s timer), 'play',
+ *   'pause', 'ended', 'player' (any other player event) or 'mode'. It feeds the watch
+ *   counter and sends a heartbeat on play, pause and end, on a mode change, and every
+ *   15 s while the video plays.
+ *
+ * `watchedDeltaSec` is the watched time since the previous heartbeat of the same video,
+ * so a message that is lost loses at most 15 s.
+ */
+function createHeartbeatTracker({ send }) {
+  let videoId = null;
+  let isShort = false;
+  let counter = null;
+  let sentWatchedSec = 0;
+  let lastSentMs = null;
+  let lastSentMode = null;
+  let lastSnapshot = null;
+
+  function heartbeat(nowMs, snapshot, playing) {
+    const watchedDeltaSec = roundSec(Math.max(0, counter.watchedSec - sentWatchedSec));
+    sentWatchedSec += watchedDeltaSec;
+    lastSentMs = nowMs;
+    lastSentMode = snapshot.mode;
+    send({
+      type: 'yt-heartbeat',
+      ts: nowMs,
+      videoId,
+      title: snapshot.metadata.title,
+      channel: snapshot.metadata.channel,
+      channelUrl: snapshot.metadata.channelUrl,
+      isShort,
+      videoDurationSec: snapshot.player.durationSec,
+      currentTime: snapshot.player.currentTime,
+      playing,
+      mode: snapshot.mode,
+      watchedDeltaSec,
+    });
+  }
+
+  return {
+    get videoId() {
+      return videoId;
+    },
+    navigate(nowMs, nextVideoId, nextIsShort, snapshot) {
+      if (nextVideoId === videoId) return;
+      if (videoId !== null) {
+        // The element may still hold the old video: count it up to now, then close it
+        // with what the page said about it before it changed.
+        counter.tick(nowMs, snapshot.player);
+        heartbeat(nowMs, { ...lastSnapshot, mode: snapshot.mode }, false);
+      }
+      videoId = nextVideoId;
+      isShort = Boolean(nextIsShort);
+      counter = null;
+      lastSnapshot = null;
+      if (videoId === null) return;
+      counter = createWatchCounter();
+      sentWatchedSec = 0;
+      counter.tick(nowMs, snapshot.player);
+      lastSnapshot = snapshot;
+      heartbeat(nowMs, snapshot, snapshot.player.playing);
+    },
+    update(nowMs, snapshot, reason) {
+      if (videoId === null) return;
+      if (reason === 'pause' || reason === 'ended') {
+        // The video played until this very moment: count the part since the last tick,
+        // which the next tick, seeing it stopped, would otherwise drop.
+        counter.tick(nowMs, { ...snapshot.player, playing: true, ended: false });
+      } else {
+        counter.tick(nowMs, snapshot.player);
+      }
+      lastSnapshot = snapshot;
+      const playing = snapshot.player.playing;
+      if (
+        reason === 'play' ||
+        reason === 'pause' ||
+        reason === 'ended' ||
+        snapshot.mode !== lastSentMode ||
+        (playing && nowMs - lastSentMs >= HEARTBEAT_INTERVAL_MS)
+      ) {
+        heartbeat(nowMs, snapshot, playing);
+      }
+    },
+  };
+}
+
 // --- Start-up ----------------------------------------------------------------------
 
-/** Wires the pure core to the live page. The runtime itself is task M2.2. */
-function start() {}
+const PLAYER_EVENTS = ['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange'];
+
+/** The tracker reason of a player event: play, pause and end send a heartbeat at once. */
+function reasonOfPlayerEvent(type) {
+  return type === 'play' || type === 'pause' || type === 'ended' ? type : 'player';
+}
+
+/**
+ * Wires the pure core to the live page (spec B2): YouTube's own navigation event plus a
+ * check of `location.href` every second, the player's events, re-attached whenever the
+ * `<video>` element changes, and a 1 s timer that feeds the watch counter.
+ */
+function start() {
+  let timer = null;
+  let attachedVideo = null;
+  let lastHref = null;
+
+  const tracker = createHeartbeatTracker({ send: sendToWorker });
+
+  function sendToWorker(message) {
+    // After the extension is reloaded or removed this page's script is orphaned:
+    // chrome.runtime.id disappears and sendMessage throws. Stop quietly.
+    if (!globalThis.chrome?.runtime?.id) return stop();
+    try {
+      // The promise rejects when no listener answers; a lost heartbeat costs at most 15 s.
+      chrome.runtime.sendMessage(message)?.catch?.(() => {});
+    } catch {
+      stop();
+    }
+  }
+
+  function onPlayerEvent(event) {
+    tracker.update(Date.now(), snapshotPage(document), reasonOfPlayerEvent(event.type));
+  }
+
+  function attachPlayer() {
+    const video = findPlayer(document);
+    if (video === attachedVideo) return;
+    for (const type of PLAYER_EVENTS) attachedVideo?.removeEventListener(type, onPlayerEvent);
+    attachedVideo = video;
+    for (const type of PLAYER_EVENTS) attachedVideo?.addEventListener(type, onPlayerEvent);
+  }
+
+  function checkNavigation() {
+    const href = location.href;
+    if (href === lastHref) return;
+    lastHref = href;
+    attachPlayer();
+    tracker.navigate(Date.now(), videoIdFromUrl(href), isShortUrl(href), snapshotPage(document));
+  }
+
+  function onModeEvent() {
+    tracker.update(Date.now(), snapshotPage(document), 'mode');
+  }
+
+  function onTimer() {
+    checkNavigation();
+    attachPlayer();
+    tracker.update(Date.now(), snapshotPage(document), 'timer');
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+    for (const type of PLAYER_EVENTS) attachedVideo?.removeEventListener(type, onPlayerEvent);
+    attachedVideo = null;
+    document.removeEventListener('yt-navigate-finish', checkNavigation);
+    document.removeEventListener('visibilitychange', onModeEvent);
+    window.removeEventListener('focus', onModeEvent);
+    window.removeEventListener('blur', onModeEvent);
+  }
+
+  document.addEventListener('yt-navigate-finish', checkNavigation);
+  document.addEventListener('visibilitychange', onModeEvent);
+  window.addEventListener('focus', onModeEvent);
+  window.addEventListener('blur', onModeEvent);
+  timer = setInterval(onTimer, 1000);
+  checkNavigation();
+}
 
 // Only inside the extension: node --test and plain pages have no chrome.runtime.id.
 if (globalThis.chrome?.runtime?.id) start();
