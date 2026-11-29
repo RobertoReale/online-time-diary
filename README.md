@@ -6,8 +6,8 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking with YouTube in detail, and the dashboard's "Oggi" view with its
-YouTube section. The service
+Status: PC tracking with YouTube in detail, and the dashboard's "Oggi" and "Settimana / Mese"
+views with their YouTube sections. The service
 worker records the time spent on the active tab of the focused Chrome window (see "Tab
 tracker" below) and, from the heartbeats of `content/youtube.js`, every YouTube video
 watched on the PC (see "YouTube content script" and "YouTube sessions" below) as sessions
@@ -79,9 +79,10 @@ content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
-                       dashboard: navigation between the six views, the "Oggi" view
+                       dashboard: navigation between the six views, "Oggi" and "Settimana / Mese"
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
+  period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
@@ -99,6 +100,7 @@ tests/
   youtube-content.test.js  unit tests for content/youtube.js: pure core, heartbeats, start-up
   today-model.test.js  unit tests for dashboard/today-model.js and shared/categories.js
   youtube-model.test.js  unit tests for dashboard/youtube-model.js
+  period-model.test.js  unit tests for dashboard/period-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -114,7 +116,8 @@ tests/
                            a video behind another page is background_audio; no tab session for /watch
     summary.spec.js        a write stores the day's summary and sends data-changed, once per 5 s
     dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the six views;
-                           the YouTube section: minutes and Shorts per device, searches in time order
+                           the YouTube section: minutes and Shorts per device, searches in time order;
+                           "Settimana / Mese": stacked bars, heatmap, summary backfill, YouTube comparison
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -239,8 +242,9 @@ extension page open nobody receives the message, which is normal.
 yet: that comes with the popup. A navigation bar switches between the six views of spec
 B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazioni". Each
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
-`#impostazioni`, after `dashboard.html`), and anything after a `?` is kept for Esplora's
-filters. Only "Oggi" is built; the others say "In arrivo".
+`#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
+(`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
+"Oggi" and "Settimana / Mese" are built; the others say "In arrivo".
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -274,14 +278,23 @@ Below them:
 - the minutes watched by hour of the day (Chart.js bars). A session records how much was
   played, not when, so its playback time is spread over the hours it spans, in proportion.
 
-The week and month YouTube view and the comparison with the previous week come with the
-"Settimana / Mese" view.
+"Settimana / Mese" (pure `dashboard/period-model.js`) reads the daily `summaries` of the
+chosen week (Monday–Sunday) or month and the preceding one; missing summaries for past
+days are computed with `computeDaySummary` and stored. Ongoing periods are compared on
+the elapsed days only, against the same number of first days of the previous period. It
+shows:
 
-The page redraws when the service worker sends `{ type: 'data-changed', day }` for today,
-and every 30 s as a safety net, without reloading. Light and dark follow the system
-setting (`prefers-color-scheme`), the charts included. What the view shows is computed by
-the pure `dashboard/today-model.js` and, for the YouTube section,
-`dashboard/youtube-model.js`, both tested in node. Each category has one fixed
+- the period totals, stacked daily bars by category (Chart.js), and the comparison lines
+  with the previous period (`"+3 h di YouTube"` style);
+- a weekday × hour heatmap aggregated from the summaries' `byHour`;
+- the period's YouTube block: minutes watched, background minutes, change vs the previous
+  period, top channels, and playback minutes by hour compared against the previous period.
+
+The page redraws when the service worker sends `{ type: 'data-changed', day }` for a
+shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
+system setting (`prefers-color-scheme`), the charts included. What the views show is
+computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js` and
+`dashboard/period-model.js`, all tested in node. Each category has one fixed
 colour, defined once in `shared/categories.js`, the same in every view and in both
 schemes. That file holds only the names and colours of spec B4's categories for now; the
 classification rules come with M4.

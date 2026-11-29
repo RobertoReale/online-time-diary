@@ -342,7 +342,17 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   await expect(page.locator('#yt-searches')).toHaveText('Nessuna ricerca su YouTube oggi.');
   await expect(page.locator('#yt-hour-empty')).toBeVisible();
 
-  for (const name of VIEW_NAMES.slice(1)) {
+  await links.filter({ hasText: 'Settimana / Mese' }).click();
+  const weekView = page.locator('main > .view:visible');
+  await expect(weekView).toHaveCount(1);
+  await expect(weekView.locator('h2')).toHaveText('Settimana / Mese');
+  await expect(weekView.locator('.coming')).toHaveCount(0);
+  await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Settimana / Mese');
+  await expect(page.locator('#period-category-empty')).toBeVisible();
+  await expect(page.locator('#heatmap-empty')).toBeVisible();
+  await expect(page.locator('#period-yt-hour-empty')).toBeVisible();
+
+  for (const name of VIEW_NAMES.slice(2)) {
     await links.filter({ hasText: name }).click();
     const view = page.locator('main > .view:visible');
     await expect(view).toHaveCount(1);
@@ -364,5 +374,150 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   expect(await background()).toBe('rgb(245, 246, 248)');
   await page.emulateMedia({ colorScheme: 'dark' });
   expect(await background()).toBe('rgb(17, 20, 24)');
+  expect(errors).toEqual([]);
+});
+
+test('"Settimana / Mese" shows stacked bars, heatmap, missing summary backfill and YouTube comparison in hours', async ({
+  context,
+  serviceWorker,
+  extensionId,
+}) => {
+  const atDay = (year, monthIndex, date, hours, minutes = 0) =>
+    new Date(year, monthIndex, date, hours, minutes).getTime();
+
+  const makeSession = (id, day, start, end, fields = {}) => ({
+    id,
+    start,
+    end,
+    durationSec: Math.round((end - start) / 1000),
+    day,
+    device: 'pc',
+    source: 'tab',
+    url: `https://${id}.test/`,
+    domain: `${id}.test`,
+    title: `Pagina ${id}`,
+    mode: 'foreground',
+    timePrecision: 'exact',
+    estimated: false,
+    category: 'studio',
+    categorySource: 'default',
+    yt: null,
+    search: null,
+    updatedAt: end,
+    ...fields,
+  });
+
+  const makeVideo = (id, day, start, end, videoId, channel, watchedSec, fields = {}) =>
+    makeSession(id, day, start, end, {
+      source: 'youtube',
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      domain: 'youtube.com',
+      title: `Video ${videoId}`,
+      category: 'intrattenimento',
+      yt: {
+        videoId,
+        channel,
+        channelUrl: `/@${videoId}`,
+        isShort: false,
+        videoDurationSec: watchedSec,
+        watchedSec,
+        maxPositionSec: watchedSec,
+      },
+      ...fields,
+    });
+
+  // Week 1 (2026-11-09..15): 2 h of YouTube + 1 h studio.
+  // Week 2 (2026-11-16..22): 5 h of YouTube + 30 min studio -> "+3 h di YouTube".
+  const sessions = [
+    makeSession('w1-studio', '2026-11-09', atDay(2026, 10, 9, 9, 0), atDay(2026, 10, 9, 10, 0)),
+    makeVideo('w1-yt', '2026-11-09', atDay(2026, 10, 9, 10, 0), atDay(2026, 10, 9, 12, 0), 'w1v1', 'Canale Uno', 7200),
+    makeVideo('w2-yt-mon', '2026-11-16', atDay(2026, 10, 16, 20, 0), atDay(2026, 10, 16, 23, 0), 'w2v1', 'Canale Due', 10800),
+    makeSession('w2-studio', '2026-11-18', atDay(2026, 10, 18, 14, 0), atDay(2026, 10, 18, 14, 30), {
+      device: 'phone',
+      source: 'chrome_sync',
+    }),
+    makeVideo('w2-yt-wed', '2026-11-18', atDay(2026, 10, 18, 21, 0), atDay(2026, 10, 18, 23, 0), 'w2v2', 'Canale Uno', 7200),
+  ];
+  await serviceWorker.evaluate((records) => self.diarioDebug.seed(records), sessions);
+
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+
+  // Open dashboard first so we can remove stored summaries for past days and verify that
+  // "Settimana / Mese" recomputes and stores them.
+  await page.goto(`chrome-extension://${extensionId}/dashboard/dashboard.html`);
+  await page.evaluate(async () => {
+    const req = indexedDB.open('diario-attivita');
+    const idb = await new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = idb.transaction('summaries', 'readwrite');
+      tx.objectStore('summaries').delete('2026-11-09');
+      tx.objectStore('summaries').delete('2026-11-16');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    idb.close();
+  });
+  expect(await serviceWorker.evaluate(() => self.diarioDebug.summary('2026-11-16'))).toBeUndefined();
+
+  await page.goto(`chrome-extension://${extensionId}/dashboard/dashboard.html#settimana?settimana=2026-11-16`);
+  await expect(page.locator('#period-label')).toHaveText('16–22 novembre 2026');
+  await expect(page.locator('#period-stat-total')).toHaveText('5 h 30 min');
+  await expect(page.locator('#period-stat-devices')).toHaveText('5 h 00 min / 30 min');
+  await expect(page.locator('#period-stat-youtube')).toHaveText('300 min');
+
+  // Comparison with the previous week: +3 h di YouTube.
+  await expect(page.locator('#period-comparison li[data-key="youtube"]')).toHaveText('+3 h di YouTube');
+  await expect(page.locator('#period-comparison li[data-key="total"]')).toHaveText('+2 h 30 min in totale');
+
+  // Missing past summaries were recomputed and stored.
+  const storedW2 = await serviceWorker.evaluate(() => self.diarioDebug.summary('2026-11-16'));
+  const storedW1 = await serviceWorker.evaluate(() => self.diarioDebug.summary('2026-11-09'));
+  expect(storedW2?.youtube.watchedSec).toBe(10800);
+  expect(storedW1?.youtube.watchedSec).toBe(7200);
+
+  // Stacked bars per day and category.
+  const catChart = await page.evaluate(() => {
+    const chart = Chart.getChart(document.getElementById('period-category-chart'));
+    return {
+      labels: chart.data.labels,
+      datasets: chart.data.datasets.map((ds) => ({ label: ds.label, data: ds.data })),
+    };
+  });
+  expect(catChart.labels).toEqual(['lun 16', 'mar 17', 'mer 18', 'gio 19', 'ven 20', 'sab 21', 'dom 22']);
+  expect(catChart.datasets).toEqual([
+    { label: 'intrattenimento', data: [180, 0, 120, 0, 0, 0, 0] },
+    { label: 'studio', data: [0, 0, 30, 0, 0, 0, 0] },
+  ]);
+
+  // Heatmap: 7 rows, Monday hour 20 = 3600 s, Wednesday hour 21 = 3600 s.
+  await expect(page.locator('#heatmap tbody tr')).toHaveCount(7);
+  await expect(page.locator('#heatmap td[data-weekday="0"][data-hour="20"]')).toHaveAttribute('data-sec', '3600');
+  await expect(page.locator('#heatmap td[data-weekday="2"][data-hour="21"]')).toHaveAttribute('data-sec', '3600');
+
+  // YouTube block for the period: minutes, change, top channels, hours vs previous week.
+  await expect(page.locator('#period-yt-watched')).toHaveText('300 min');
+  await expect(page.locator('#period-yt-change')).toContainText('+3 h');
+  await expect(page.locator('#period-yt-channels li .name')).toHaveText(['Canale Due', 'Canale Uno']);
+  const ytHourChart = await page.evaluate(() => {
+    const chart = Chart.getChart(document.getElementById('period-yt-hour-chart'));
+    return chart.data.datasets.map((ds) => ds.data);
+  });
+  expect(ytHourChart).toHaveLength(2);
+  expect(ytHourChart[0][20]).toBe(60);
+  expect(ytHourChart[0][21]).toBe(120);
+  expect(ytHourChart[1][10]).toBe(60);
+
+  // Switch to Month view for November 2026.
+  await page.locator('#period-kind-month').click();
+  await expect(page.locator('#period-label')).toHaveText('novembre 2026');
+  await expect(page.locator('#period-yt-watched')).toHaveText('420 min');
   expect(errors).toEqual([]);
 });

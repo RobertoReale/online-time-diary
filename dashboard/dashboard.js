@@ -1,9 +1,8 @@
-// Dashboard (spec B5): the navigation between the six views and the "Oggi" view. It reads
-// the database directly (extension pages share its origin with the service worker), draws
-// what dashboard/today-model.js and, for the YouTube section, dashboard/youtube-model.js
-// compute, and redraws when the service worker announces
-// `{ type: 'data-changed', day }` for today, or every 30 s as a safety net. Nothing
-// leaves the browser.
+// Dashboard (spec B5): the navigation between the six views, "Oggi" and "Settimana / Mese".
+// It reads the database directly (extension pages share its origin with the service
+// worker), draws what the pure models compute, and redraws when the service worker
+// announces `{ type: 'data-changed', day }`, or every 30 s as a safety net. Nothing leaves
+// the browser.
 
 import { db } from '../background/db.js';
 import { computeDaySummary } from '../background/summary.js';
@@ -28,6 +27,25 @@ import {
   watchedByHour,
   youtubeSearches,
 } from './youtube-model.js';
+import {
+  parsePeriod,
+  periodQuery,
+  previousPeriod,
+  nextPeriod,
+  currentPeriod,
+  periodLabel,
+  previousName,
+  comparedDays,
+  elapsedDays,
+  periodTotals,
+  periodChannels,
+  categoryStack,
+  weekdayHourMap,
+  youtubeHours,
+  formatChange,
+  comparisonLines,
+  missingSummaryDays,
+} from './period-model.js';
 
 /** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
 const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
@@ -49,10 +67,15 @@ function element(tag, { className, text, title } = {}) {
 // ---------------------------------------------------------------------------------------
 // Navigation
 
-/** The view named by the URL fragment; Esplora will keep its filters after a `?`. */
+/** The view named by the URL fragment; views with parameters keep them after a `?`. */
 function currentView() {
   const name = location.hash.slice(1).split('?')[0];
   return VIEWS.includes(name) ? name : DEFAULT_VIEW;
+}
+
+function currentQuery() {
+  const idx = location.hash.indexOf('?');
+  return idx === -1 ? '' : location.hash.slice(idx + 1);
 }
 
 function showCurrentView() {
@@ -65,6 +88,23 @@ function showCurrentView() {
     else link.removeAttribute('aria-current');
   }
   if (view === 'oggi') refreshToday();
+  else if (view === 'settimana') refreshPeriod();
+}
+
+function renderDevicesValue(node, pcSec, phoneSec) {
+  // Each length on one piece, so a narrow card breaks the line only at the " / ".
+  node.replaceChildren(
+    element('span', { className: 'nowrap', text: formatDuration(pcSec) }),
+    ' / ',
+    element('span', { className: 'nowrap', text: formatDuration(phoneSec) }),
+  );
+  node.dataset.pcSec = String(pcSec);
+  node.dataset.phoneSec = String(phoneSec);
+}
+
+function updatedStatusText() {
+  const now = Date.now();
+  return `Aggiornato alle ${formatClock(now)}:${String(new Date(now).getSeconds()).padStart(2, '0')}`;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -89,14 +129,7 @@ function renderStats(summary) {
   total.textContent = stats.total.text;
   total.dataset.sec = String(stats.total.sec);
   const devices = byId('stat-devices');
-  // Each length on one piece, so a narrow card breaks the line only at the " / ".
-  devices.replaceChildren(
-    element('span', { className: 'nowrap', text: stats.devices.pcText }),
-    ' / ',
-    element('span', { className: 'nowrap', text: stats.devices.phoneText }),
-  );
-  devices.dataset.pcSec = String(stats.devices.pcSec);
-  devices.dataset.phoneSec = String(stats.devices.phoneSec);
+  renderDevicesValue(devices, stats.devices.pcSec, stats.devices.phoneSec);
   const youtube = byId('stat-youtube');
   youtube.textContent = stats.youtube.text;
   youtube.dataset.minutes = String(stats.youtube.minutes);
@@ -153,6 +186,9 @@ function applyChartTheme(chart) {
     axis.ticks.color = text;
     axis.title.color = text;
     axis.grid.color = grid;
+  }
+  if (chart.options.plugins?.legend?.labels) {
+    chart.options.plugins.legend.labels.color = text;
   }
 }
 
@@ -417,57 +453,395 @@ async function renderToday() {
     renderYoutube(day, sessions);
     renderSessionList(day, sessions);
     document.body.dataset.day = day;
-    const now = Date.now();
-    status.textContent = `Aggiornato alle ${formatClock(now)}:${String(new Date(now).getSeconds()).padStart(2, '0')}`;
+    status.textContent = updatedStatusText();
   } catch (error) {
     status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
   }
 }
 
-let rendering = null;
-let renderAgain = false;
+/**
+ * Queued redraw for a view: a request arriving while a redraw is running triggers one more
+ * redraw after it, so the last data always ends up on screen.
+ */
+function createRefresher(viewName, renderFn) {
+  let rendering = null;
+  let renderAgain = false;
+  return function refresh() {
+    if (currentView() !== viewName) return Promise.resolve();
+    if (rendering) {
+      renderAgain = true;
+      return rendering;
+    }
+    rendering = (async () => {
+      try {
+        do {
+          renderAgain = false;
+          await renderFn();
+        } while (renderAgain);
+      } finally {
+        rendering = null;
+      }
+    })();
+    return rendering;
+  };
+}
+
+const refreshToday = createRefresher('oggi', renderToday);
+
+// ---------------------------------------------------------------------------------------
+// "Settimana / Mese" (spec B5, row "Settimana / Mese" and YouTube view)
+
+let shownPeriodDays = new Set();
+let periodCategoryChart = null;
+let periodStackData = { labels: [], datasets: [] };
+let periodYtHourChart = null;
+let periodYtCurrentHours = [];
+let periodYtPrevHours = [];
+
+function mutedBarColor() {
+  return getComputedStyle(document.documentElement).getPropertyValue('--bar-muted').trim();
+}
+
+function navigatePeriod(period) {
+  location.hash = `#settimana?${periodQuery(period)}`;
+}
 
 /**
- * Redraws "Oggi" when it is the view on screen. A request that arrives while a redraw is
- * running makes one more redraw after it, so the last data always ends up on screen.
+ * Loads the stored summaries of `period` and `previous` up to `today`, computes any missing
+ * ones from their sessions, stores missing past summaries (`day < today`), and returns the
+ * sessions needed for the period's YouTube hourly chart.
  */
-function refreshToday() {
-  if (currentView() !== 'oggi') return Promise.resolve();
-  if (rendering) {
-    renderAgain = true;
-    return rendering;
-  }
-  rendering = (async () => {
-    try {
-      do {
-        renderAgain = false;
-        await renderToday();
-      } while (renderAgain);
-    } finally {
-      rendering = null;
+function loadPeriod(period, previous, today) {
+  const compared = comparedDays(period, previous, today);
+  const allElapsed = elapsedDays([...previous.days, ...period.days], today);
+  return db.transaction('rw', db.sessions, db.summaries, async () => {
+    const summaries = new Map();
+    if (allElapsed.length > 0) {
+      const stored = await db.summaries.bulkGet(allElapsed);
+      allElapsed.forEach((day, i) => {
+        if (stored[i]) summaries.set(day, stored[i]);
+      });
     }
-  })();
-  return rendering;
+    const missing = missingSummaryDays(allElapsed, summaries, today);
+    const sessionDays = [...new Set([...missing, ...compared.current, ...compared.previous])];
+    const sessions = sessionDays.length > 0 ? await db.sessions.where('day').anyOf(sessionDays).toArray() : [];
+    if (missing.length > 0) {
+      const byDay = new Map(missing.map((day) => [day, []]));
+      for (const s of sessions) byDay.get(s.day)?.push(s);
+      const toStore = [];
+      for (const day of missing) {
+        const summary = computeDaySummary(day, byDay.get(day));
+        summaries.set(day, summary);
+        if (day < today) toStore.push(summary);
+      }
+      if (toStore.length > 0) await db.summaries.bulkPut(toStore);
+    }
+    return { summaries, sessions, compared };
+  });
 }
+
+function renderPeriodControls(period, today) {
+  byId('period-label').textContent = periodLabel(period);
+  byId('period-kind-week').setAttribute('aria-pressed', String(period.kind === 'week'));
+  byId('period-kind-month').setAttribute('aria-pressed', String(period.kind === 'month'));
+  byId('period-next').disabled = nextPeriod(period).first > today;
+  byId('period-current').disabled = period.days.includes(today);
+}
+
+function renderPeriodStats(totals) {
+  const total = byId('period-stat-total');
+  total.textContent = formatDuration(totals.totalSec);
+  total.dataset.sec = String(totals.totalSec);
+  renderDevicesValue(byId('period-stat-devices'), totals.byDevice.pc ?? 0, totals.byDevice.phone ?? 0);
+  const ytMinutes = Math.round(totals.youtube.watchedSec / 60);
+  const yt = byId('period-stat-youtube');
+  yt.textContent = `${ytMinutes} min`;
+  yt.dataset.minutes = String(ytMinutes);
+  const bgMinutes = Math.round(totals.youtube.backgroundSec / 60);
+  const bg = byId('period-stat-yt-bg');
+  bg.textContent = `${bgMinutes} min`;
+  bg.dataset.minutes = String(bgMinutes);
+}
+
+function renderPeriodCategoryChart(period, summaries) {
+  periodStackData = categoryStack(period.days, summaries);
+  const empty = periodStackData.datasets.length === 0;
+  byId('period-category-chart-box').hidden = empty;
+  byId('period-category-empty').hidden = !empty;
+  if (empty) return;
+
+  const datasets = periodStackData.datasets.map((ds) => ({
+    label: ds.category,
+    data: ds.sec.map((s) => Math.round((s / 60) * 10) / 10),
+    backgroundColor: ds.color,
+    borderRadius: 2,
+  }));
+  if (periodCategoryChart) {
+    periodCategoryChart.data.labels = periodStackData.labels;
+    periodCategoryChart.data.datasets = datasets;
+    periodCategoryChart.update();
+    return;
+  }
+  periodCategoryChart = new Chart(byId('period-category-chart'), {
+    type: 'bar',
+    data: { labels: periodStackData.labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: true, position: 'bottom', labels: {} },
+        tooltip: {
+          callbacks: {
+            label: (item) =>
+              `${item.dataset.label}: ${formatDuration(periodStackData.datasets[item.datasetIndex]?.sec[item.dataIndex])}`,
+          },
+        },
+      },
+      scales: {
+        x: { stacked: true, ticks: {}, grid: { display: false } },
+        y: { stacked: true, beginAtZero: true, title: { display: true, text: 'minuti' }, ticks: {}, grid: {} },
+      },
+    },
+  });
+  applyChartTheme(periodCategoryChart);
+  periodCategoryChart.update();
+}
+
+function renderPeriodComparison(period, compared, currentTotals, previousTotals) {
+  const note = byId('period-comparison-note');
+  const list = byId('period-comparison');
+  if (compared.current.length === 0) {
+    note.textContent = '';
+    list.replaceChildren(element('li', { className: 'empty muted', text: 'Nessun dato per questo periodo.' }));
+    return;
+  }
+  note.textContent = compared.partial
+    ? `Confronto ${compared.current.length === 1 ? 'sul primo giorno' : `sui primi ${compared.current.length} giorni`} con ${previousName(period)}.`
+    : `Confronto con ${previousName(period)}.`;
+  const lines = comparisonLines(currentTotals, previousTotals);
+  list.replaceChildren(
+    ...lines.map((line) => {
+      const li = element('li', { text: line.text });
+      li.dataset.key = line.key;
+      li.dataset.diffSec = String(line.diffSec);
+      return li;
+    }),
+  );
+}
+
+function renderHeatmap(period, summaries) {
+  const { rows, maxSec } = weekdayHourMap(period.days, summaries);
+  byId('heatmap-wrap').hidden = maxSec === 0;
+  byId('heatmap-empty').hidden = maxSec > 0;
+  if (maxSec === 0) return;
+
+  const table = byId('heatmap');
+  const headRow = element('tr');
+  headRow.append(element('th'));
+  for (let hour = 0; hour < 24; hour++) {
+    const th = element('th', { text: String(hour).padStart(2, '0') });
+    th.scope = 'col';
+    headRow.append(th);
+  }
+  table.tHead.replaceChildren(headRow);
+
+  table.tBodies[0].replaceChildren(
+    ...rows.map((row, weekday) => {
+      const tr = element('tr');
+      const head = element('th', { text: row.short, title: row.name });
+      head.scope = 'row';
+      tr.append(head);
+      row.hours.forEach((sec, hour) => {
+        const hh = String(hour).padStart(2, '0');
+        const td = element('td', {
+          className: 'heatmap-cell',
+          title: `${row.name} ${hh}:00–${hh}:59 · ${formatDuration(sec)}`,
+        });
+        td.dataset.weekday = String(weekday);
+        td.dataset.hour = String(hour);
+        td.dataset.sec = String(sec);
+        if (sec > 0) {
+          const pct = Math.round(15 + (sec / maxSec) * 85);
+          td.style.backgroundColor = `color-mix(in srgb, var(--accent) ${pct}%, var(--track))`;
+        }
+        tr.append(td);
+      });
+      return tr;
+    }),
+  );
+}
+
+function renderPeriodYtHourChart(period, compared, sessions) {
+  periodYtCurrentHours = youtubeHours(compared.current, sessions);
+  periodYtPrevHours = youtubeHours(compared.previous, sessions);
+  const any = periodYtCurrentHours.some((s) => s > 0) || periodYtPrevHours.some((s) => s > 0);
+  byId('period-yt-hour-chart-box').hidden = !any;
+  byId('period-yt-hour-empty').hidden = any;
+  if (!any) return;
+
+  const toMinutes = (arr) => arr.map((sec) => Math.round((sec / 60) * 10) / 10);
+  const currentData = toMinutes(periodYtCurrentHours);
+  const prevData = toMinutes(periodYtPrevHours);
+  const currentTitle = periodLabel(period);
+  const prevTitle = previousName(period);
+  if (periodYtHourChart) {
+    periodYtHourChart.data.datasets[0].label = currentTitle;
+    periodYtHourChart.data.datasets[0].data = currentData;
+    periodYtHourChart.data.datasets[1].label = prevTitle;
+    periodYtHourChart.data.datasets[1].data = prevData;
+    periodYtHourChart.update();
+    return;
+  }
+  const labels = periodYtCurrentHours.map((_, hour) => String(hour).padStart(2, '0'));
+  periodYtHourChart = new Chart(byId('period-yt-hour-chart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: currentTitle, data: currentData, backgroundColor: accentColor(), borderRadius: 2 },
+        { label: prevTitle, data: prevData, backgroundColor: mutedBarColor(), borderRadius: 2 },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: true, position: 'bottom', labels: {} },
+        tooltip: {
+          callbacks: {
+            title: (items) => `${items[0].label}:00–${items[0].label}:59`,
+            label: (item) => {
+              const source = item.datasetIndex === 0 ? periodYtCurrentHours : periodYtPrevHours;
+              return `${item.dataset.label}: ${formatDuration(source[item.dataIndex])}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: { title: { display: false }, ticks: {}, grid: { display: false } },
+        y: { beginAtZero: true, title: { display: true, text: 'minuti' }, ticks: {}, grid: {} },
+      },
+    },
+  });
+  applyChartTheme(periodYtHourChart);
+  periodYtHourChart.update();
+}
+
+function renderPeriodYoutube(period, compared, currentTotals, previousTotals, periodTotalsAll, summaries, sessions, today) {
+  const watchedSec = periodTotalsAll.youtube.watchedSec;
+  const watchedMin = Math.round(watchedSec / 60);
+  const watched = byId('period-yt-watched');
+  watched.textContent = `${watchedMin} min`;
+  watched.title = formatDuration(watchedSec);
+  watched.dataset.minutes = String(watchedMin);
+  watched.dataset.sec = String(watchedSec);
+
+  const ytDiff = currentTotals.youtube.watchedSec - previousTotals.youtube.watchedSec;
+  const change = byId('period-yt-change');
+  change.textContent = compared.current.length === 0 ? '–' : `${formatChange(ytDiff)} (${previousName(period)})`;
+  change.dataset.diffSec = String(ytDiff);
+
+  const bgMin = Math.round(periodTotalsAll.youtube.backgroundSec / 60);
+  byId('period-yt-background').textContent = `${bgMin} min`;
+
+  renderRanking(
+    'period-yt-channels',
+    periodChannels(elapsedDays(period.days, today), summaries).map(({ channel, sec }) => ({ name: channel, sec })),
+    'Nessun canale in questo periodo.',
+  );
+  renderPeriodYtHourChart(period, compared, sessions);
+}
+
+async function renderPeriod() {
+  const today = localDay(Date.now());
+  const period = parsePeriod(currentQuery(), today);
+  const previous = previousPeriod(period);
+  shownPeriodDays = new Set([...previous.days, ...period.days]);
+  renderPeriodControls(period, today);
+  const status = byId('period-status');
+  try {
+    const { summaries, sessions, compared } = await loadPeriod(period, previous, today);
+    const periodTotalsAll = periodTotals(elapsedDays(period.days, today), summaries);
+    const currentComparedTotals = periodTotals(compared.current, summaries);
+    const previousComparedTotals = periodTotals(compared.previous, summaries);
+
+    renderPeriodStats(periodTotalsAll);
+    renderPeriodCategoryChart(period, summaries);
+    renderPeriodComparison(period, compared, currentComparedTotals, previousComparedTotals);
+    renderHeatmap(period, summaries);
+    renderPeriodYoutube(
+      period,
+      compared,
+      currentComparedTotals,
+      previousComparedTotals,
+      periodTotalsAll,
+      summaries,
+      sessions,
+      today,
+    );
+    status.textContent = updatedStatusText();
+  } catch (error) {
+    status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+const refreshPeriod = createRefresher('settimana', renderPeriod);
+
+function switchPeriodKind(kind) {
+  const today = localDay(Date.now());
+  const period = parsePeriod(currentQuery(), today);
+  if (period.kind === kind) return;
+  const anchor = period.days.includes(today) ? today : period.first;
+  navigatePeriod(currentPeriod(kind, anchor));
+}
+
+byId('period-kind-week').addEventListener('click', () => switchPeriodKind('week'));
+byId('period-kind-month').addEventListener('click', () => switchPeriodKind('month'));
+
+byId('period-prev').addEventListener('click', () => {
+  const period = parsePeriod(currentQuery(), localDay(Date.now()));
+  navigatePeriod(previousPeriod(period));
+});
+
+byId('period-next').addEventListener('click', () => {
+  const period = parsePeriod(currentQuery(), localDay(Date.now()));
+  navigatePeriod(nextPeriod(period));
+});
+
+byId('period-current').addEventListener('click', () => {
+  const today = localDay(Date.now());
+  const period = parsePeriod(currentQuery(), today);
+  navigatePeriod(currentPeriod(period.kind, today));
+});
 
 // ---------------------------------------------------------------------------------------
 // Start-up
 
 window.addEventListener('hashchange', showCurrentView);
 
-// The service worker's announcement after a write (spec B5, "Aggiornamento automatico"):
-// only today's data matters to the views built so far.
+// The service worker's announcement after a write (spec B5, "Aggiornamento automatico").
 chrome.runtime.onMessage.addListener((message) => {
-  if (message?.type === 'data-changed' && message.day === localDay(Date.now())) refreshToday();
+  if (message?.type !== 'data-changed') return;
+  if (message.day === localDay(Date.now())) refreshToday();
+  if (shownPeriodDays.has(message.day)) refreshPeriod();
 });
 
-setInterval(refreshToday, SAFETY_REFRESH_MS);
+setInterval(() => {
+  if (currentView() === 'oggi') refreshToday();
+  else if (currentView() === 'settimana') refreshPeriod();
+}, SAFETY_REFRESH_MS);
 
 // The charts' text, grid and accent follow the light or dark scheme; the page itself does
 // it in CSS.
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (hourChart) hourChart.data.datasets[0].backgroundColor = accentColor();
-  for (const chart of [categoryChart, hourChart]) {
+  if (periodYtHourChart) {
+    periodYtHourChart.data.datasets[0].backgroundColor = accentColor();
+    periodYtHourChart.data.datasets[1].backgroundColor = mutedBarColor();
+  }
+  for (const chart of [categoryChart, hourChart, periodCategoryChart, periodYtHourChart]) {
     if (!chart) continue;
     applyChartTheme(chart);
     chart.update();
