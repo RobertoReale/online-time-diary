@@ -228,6 +228,7 @@ test('opening a video sends a heartbeat at once, a page that is not a video send
       isShort: false,
       videoDurationSec: 120,
       currentTime: 0,
+      maxPositionSec: 0,
       playing: false,
       mode: 'foreground',
       watchedDeltaSec: 0,
@@ -244,6 +245,8 @@ test('while a video plays, a heartbeat goes out every 15 s with the watched time
   assert.deepEqual(sent.map((m) => m.ts), [at(0), at(1), at(16), at(31), at(46)]);
   assert.deepEqual(sent.map((m) => m.playing), [false, true, true, true, true]);
   assert.deepEqual(sent.map((m) => m.watchedDeltaSec), [0, 0, 15, 15, 15]);
+  // The furthest point reached travels with every heartbeat, for the session's maxPositionSec.
+  assert.deepEqual(sent.map((m) => m.maxPositionSec), [0, 1, 16, 31, 46]);
   assert.ok(sent.every((m) => m.watchedDeltaSec <= 15), 'a lost message loses at most 15 s');
 });
 
@@ -292,6 +295,7 @@ test('a video change closes the previous video with its unsent watched time, the
       ['short000001', 'Short di prova', true, true, 0],
     ],
   );
+  assert.equal(sent[1].maxPositionSec, 9, 'the last heartbeat of a video carries its own furthest point');
   assert.equal(tracker.videoId, 'short000001');
 
   tracker.navigate(at(20), null, false, snapshot({ playing: true }));

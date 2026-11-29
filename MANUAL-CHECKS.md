@@ -73,10 +73,47 @@ successiva.
    - le pagine interne di Chrome (`chrome://...`, la pagina "Nuova scheda") e la pagina di
      debug stessa;
    - il tempo in cui il computer è rimasto senza essere usato per più di un minuto;
-   - i video di YouTube (`/watch` e Shorts): arrivano nella tappa M2.
+   - i video di YouTube (`/watch` e Shorts) con "Fonte" `tab`: li registra il modulo
+     YouTube, con "Fonte" `youtube` (vedi la sezione M2).
 9. Se qualcosa non torna (un sito mancante, una durata molto diversa), annotare quale sito,
    a che ora e quanto tempo ci si è rimasti, e mandarlo a chi sviluppa l'estensione.
 10. Il pulsante "Salva ora" scrive subito l'attività in corso. Quando si sta guardando la
     pagina di debug di solito non c'è nessuna attività in corso (aprendola, il sito di
     prima è già stato salvato), quindi è normale che compaia "nessuna attività in corso da
     salvare".
+
+## M2 — YouTube sul PC
+
+Serve a controllare che i video di YouTube guardati sul PC vengano registrati bene: un
+video, una pausa, l'audio in sottofondo e qualche Short. Anche qui i dati si vedono nella
+pagina di debug (vedi la sezione M1, punti 2 e 3, per aprirla).
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare). Se YouTube era già aperto, ricaricare anche
+   la sua scheda (tasto F5), altrimenti l'estensione non la vede.
+2. Prendere un foglio e segnare l'ora. Aprire un video qualsiasi su `www.youtube.com` e
+   guardarlo per circa 2 minuti, con la scheda di YouTube davanti.
+3. Mettere il video in pausa e lasciarlo fermo per circa 1 minuto, restando sulla scheda
+   (muovendo ogni tanto il mouse). Poi farlo ripartire e guardarlo ancora 1 minuto.
+4. Con il video che va, passare a un'altra scheda (per esempio un sito di notizie) e
+   restarci circa 2 minuti, lasciando che l'audio del video continui in sottofondo. Poi
+   tornare su YouTube e mettere in pausa.
+5. Aprire gli Shorts (`www.youtube.com/shorts`) e guardarne 3, uno dopo l'altro, per
+   almeno 10 secondi ciascuno. Segnare l'ora di fine.
+6. Aprire la pagina di debug e cliccare "Aggiorna". Controllare l'elenco (le sessioni più
+   recenti sono in alto):
+   - c'è una sessione con "Fonte" `youtube`, "Modalità" `foreground` e il titolo del video,
+     lunga circa 4 minuti (passi 2 e 3: la pausa sulla scheda conta nella durata);
+   - subito dopo c'è una sessione dello **stesso video** con "Modalità" `background_audio`,
+     lunga circa 2 minuti (passo 4);
+   - nello stesso intervallo c'è anche la sessione del sito aperto al passo 4, con "Fonte"
+     `tab`: è normale che i due orari si sovrappongano, perché l'audio andava mentre si
+     leggeva l'altra pagina;
+   - c'è una sessione `youtube` per ciascuno dei 3 Shorts, con il loro titolo;
+   - **non** c'è nessuna sessione con "Fonte" `tab` per le pagine dei video (`/watch`) o degli
+     Shorts: i video non devono essere contati due volte.
+7. Il tempo di visione effettiva (senza le pause) non compare ancora nella pagina di debug:
+   si vedrà nella dashboard, in una tappa successiva.
+8. Se qualcosa non torna (un video mancante, una modalità sbagliata, una durata molto
+   diversa da quella segnata), annotare il video, l'ora e cosa si stava facendo, e mandarlo a
+   chi sviluppa l'estensione.

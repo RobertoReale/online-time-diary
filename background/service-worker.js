@@ -4,6 +4,7 @@
 
 import { db, getMeta } from './db.js';
 import { createTracker } from './tracker.js';
+import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
 // extension's errors instead of at the first write.
@@ -11,15 +12,49 @@ db.open().catch((error) => {
   console.error('Diario Attività: impossibile aprire il database.', error);
 });
 
-// The tab tracker (spec B1). Its listeners are added now, while the script first runs:
-// Chrome only wakes a stopped worker for listeners added synchronously at start-up.
+// The request function of the oEmbed lookup (spec B2), which lets through no other URL:
+// this is one of the only two requests the extension may make (PLAN.md invariant 1).
+function oembedRequest(url, init) {
+  return url.startsWith('https://www.youtube.com/oembed?') ? fetch(url, init) : Promise.reject(new Error(`refused: ${url}`));
+}
+
+/** Writes session records, and the ytSeen row of every video and day among them (spec B2). */
+function putSessions(records) {
+  return db.transaction('rw', db.sessions, db.ytSeen, async () => {
+    await db.sessions.bulkPut(records);
+    const seen = ytSeenEntries(records);
+    if (seen.length > 0) await db.ytSeen.bulkPut(seen);
+  });
+}
+
+/** Fills the title and channel the stored sessions of a video lack; known values stay. */
+function fillVideoMeta(videoId, meta) {
+  return db.sessions
+    .where('yt.videoId')
+    .equals(videoId)
+    .modify((session) => {
+      const known = { title: session.title || null, channel: session.yt.channel, channelUrl: session.yt.channelUrl };
+      const filled = fillMeta(known, meta);
+      session.title = filled.title ?? '';
+      session.yt.channel = filled.channel;
+      session.yt.channelUrl = filled.channelUrl;
+    });
+}
+
+// The tracker: tabs (spec B1) and YouTube videos (B2). Its listeners are added now, while
+// the script first runs: Chrome only wakes a stopped worker for listeners added
+// synchronously at start-up.
 const tracker = createTracker({
   chrome,
   store: {
-    putSessions: (records) => db.sessions.bulkPut(records),
+    putSessions,
     getPaused: () => getMeta('paused'),
     clearPaused: () => db.meta.delete('paused'),
+    getYtMeta: (videoId) => db.ytMeta.get(videoId),
+    putYtMeta: (record) => db.ytMeta.put(record),
+    fillVideoMeta,
   },
+  lookupMeta: (videoId) => lookupOEmbed(videoId, { fetchImpl: oembedRequest }),
 });
 tracker.register().catch((error) => {
   console.error('Diario Attività: impossibile avviare il tracciamento delle schede.', error);
@@ -30,8 +65,8 @@ tracker.register().catch((error) => {
 // anywhere.
 self.diarioDebug = {
   /**
-   * Closes and writes the current activity, then opens a new one for the same tab.
-   * Resolves to the session records written.
+   * Closes and writes the current activity and every YouTube video activity, then opens
+   * them again for the same tabs. Resolves to the session records written.
    */
   flush() {
     return tracker.flush();
@@ -49,6 +84,11 @@ self.diarioDebug = {
   /** Every stored session, oldest first. */
   allSessions() {
     return db.sessions.orderBy('start').toArray();
+  },
+
+  /** Every ytSeen row (`{ key, videoId, day }`), by key. */
+  allYtSeen() {
+    return db.ytSeen.toArray();
   },
 
   /** Stores the given session records as they are; a record with an existing id replaces it. */

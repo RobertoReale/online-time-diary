@@ -10,7 +10,9 @@ import {
   IDLE_DETECTION_SEC,
   PAUSE_BADGE,
   createTracker,
+  readHeartbeat,
   tabActivityData,
+  videoMayContinue,
 } from '../background/tracker.js';
 import { createFakeChrome, WINDOW_ID_NONE } from './helpers/fake-chrome.js';
 
@@ -27,7 +29,12 @@ const SITE_B = 'https://site-b.test/';
  * and `local` (the chrome.storage.local contents) can be shared with an earlier setup, to
  * play a browser restart.
  */
-async function setup({ start = at(10, 0), db = { sessions: new Map(), paused: undefined }, local } = {}) {
+async function setup({
+  start = at(10, 0),
+  db = { sessions: new Map(), paused: undefined, ytMeta: new Map() },
+  local,
+  lookupMeta,
+} = {}) {
   const { chrome, state } = createFakeChrome();
   if (local) Object.assign(state.local, structuredClone(local));
   const clock = { now: start };
@@ -41,8 +48,22 @@ async function setup({ start = at(10, 0), db = { sessions: new Map(), paused: un
     async clearPaused() {
       db.paused = undefined;
     },
+    async getYtMeta(videoId) {
+      return structuredClone(db.ytMeta.get(videoId));
+    },
+    async putYtMeta(record) {
+      db.ytMeta.set(record.videoId, structuredClone(record));
+    },
+    async fillVideoMeta(videoId, meta) {
+      for (const session of db.sessions.values()) {
+        if (session.yt?.videoId !== videoId) continue;
+        session.title ||= meta.title ?? '';
+        session.yt.channel ||= meta.channel;
+        session.yt.channelUrl ||= meta.channelUrl;
+      }
+    },
   };
-  const tracker = createTracker({ chrome, store, now: () => clock.now });
+  const tracker = createTracker({ chrome, store, now: () => clock.now, lookupMeta });
   await tracker.register();
   const env = { chrome, state, clock, db, tracker };
   env.advance = (seconds) => {
@@ -566,4 +587,286 @@ test('flush() writes the current activity and reopens it for the same tab', asyn
   assert.equal(reopened.tabId, 10);
   assert.equal(reopened.data.url, SITE_A);
   assert.equal(reopened.start, at(10, 0, 5));
+});
+
+// --- YouTube video activities (spec B2, B1 video exception) ----------------------------
+
+const VIDEO_ID = 'test0000001';
+const WATCH = `https://www.youtube.com/watch?v=${VIDEO_ID}`;
+
+/** A watch page in tab `id`, made the active tab of window 1. */
+function openWatchPage(env, { id = 20, url = WATCH } = {}) {
+  return activate(env, { id, url, title: 'Video di prova - YouTube' });
+}
+
+/**
+ * Delivers a yt-heartbeat from tab `tabId` through the registered runtime.onMessage
+ * listener, as the content script's sendMessage does, and waits until it is handled.
+ */
+async function beat(env, fields = {}, { tabId = 20 } = {}) {
+  const message = {
+    type: 'yt-heartbeat',
+    ts: env.clock.now,
+    videoId: VIDEO_ID,
+    title: 'Video di prova',
+    channel: 'Canale di prova',
+    channelUrl: 'https://www.youtube.com/@canale-test',
+    isShort: false,
+    videoDurationSec: 120,
+    currentTime: 0,
+    maxPositionSec: 0,
+    playing: false,
+    mode: 'foreground',
+    watchedDeltaSec: 0,
+    ...fields,
+  };
+  const url = env.tab(tabId)?.url;
+  await env.chrome.runtime.onMessage.dispatch(message, { tab: { id: tabId, url }, url });
+  await env.tracker.settled();
+}
+
+const videos = (env) => env.state.session.videoActivities ?? {};
+const ytSessions = (env) => env.sessions().filter((s) => s.source === 'youtube');
+
+test('play 20 s, pause 10 s, play 10 s, flush: one YouTube session of 40 s with 30 s watched', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env); // the page opens, paused
+  await beat(env, { playing: true }); // play
+  env.advance(15);
+  await beat(env, { playing: true, watchedDeltaSec: 15, currentTime: 15, maxPositionSec: 15 });
+  env.advance(5);
+  await beat(env, { playing: false, watchedDeltaSec: 5, currentTime: 20, maxPositionSec: 20 }); // pause
+  env.advance(5);
+  await env.alarm(); // a paused video in front stays the same session
+  env.advance(5);
+  await beat(env, { playing: true, currentTime: 20, maxPositionSec: 20 }); // play again
+  env.advance(10);
+  // No heartbeat in the last 10 s: the flush credits the time since the last "playing".
+  const written = await env.tracker.flush();
+
+  assert.equal(written.length, 1);
+  const [session] = written;
+  assert.deepEqual(env.sessions().map((s) => s.id), [session.id], 'the checkpoint was replaced, no tab session');
+  assert.equal(session.durationSec, 40);
+  assert.equal(session.source, 'youtube');
+  assert.equal(session.mode, 'foreground');
+  assert.equal(session.url, WATCH);
+  assert.equal(session.title, 'Video di prova');
+  assert.deepEqual(session.yt, {
+    videoId: VIDEO_ID,
+    channel: 'Canale di prova',
+    channelUrl: 'https://www.youtube.com/@canale-test',
+    isShort: false,
+    videoDurationSec: 120,
+    watchedSec: 30,
+    maxPositionSec: 20,
+  });
+  assert.equal(env.current(), null, 'the tab tracker never covers the watch page (invariant 11)');
+
+  // The reopened session does not count the credited 10 s again when the next heartbeat
+  // reports them.
+  const reopened = videos(env)[20];
+  assert.equal(reopened.key, `yt:${VIDEO_ID}:foreground`);
+  assert.equal(reopened.creditSec, 10);
+  env.advance(5);
+  await beat(env, { playing: true, watchedDeltaSec: 15, currentTime: 35, maxPositionSec: 35 });
+  env.advance(1);
+  const next = await env.tracker.flush();
+  assert.deepEqual(next.map((s) => [s.durationSec, s.yt.watchedSec, s.yt.maxPositionSec]), [[6, 6, 35]]);
+});
+
+test('a mode change closes the foreground session with its watched time and opens a background_audio one', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env, { playing: true });
+  env.advance(10);
+  // The tab goes behind another page: the video plays on as background audio, and the
+  // page in front is recorded too, at the same time.
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  await beat(env, { playing: true, mode: 'background_audio', watchedDeltaSec: 10 });
+  env.advance(20);
+  await beat(env, { playing: true, mode: 'background_audio', watchedDeltaSec: 15 });
+  env.advance(4);
+  await beat(env, { playing: false, mode: 'background_audio', watchedDeltaSec: 4 }); // paused behind: closed
+  assert.deepEqual(videos(env), {});
+  env.advance(6);
+  await env.tracker.flush();
+
+  assert.deepEqual(
+    ytSessions(env).map((s) => [s.mode, s.durationSec, s.yt.watchedSec]),
+    [
+      ['foreground', 10, 10],
+      ['background_audio', 24, 19],
+    ],
+  );
+  assert.deepEqual(
+    env.sessions().filter((s) => s.source === 'tab').map((s) => [s.domain, s.durationSec]),
+    [['site-a.test', 30]],
+  );
+});
+
+test('a paused video in front grows durationSec but not watchedSec, and ends when its tab goes behind', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env);
+  env.advance(30);
+  await env.alarm();
+  env.advance(30);
+  await env.alarm();
+  const [checkpointed] = ytSessions(env);
+  assert.deepEqual([checkpointed.durationSec, checkpointed.yt.watchedSec], [60, 0]);
+
+  env.advance(5);
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  assert.deepEqual(videos(env), {});
+  assert.deepEqual(ytSessions(env).map((s) => s.durationSec), [65]);
+});
+
+test('idle exception: idle keeps a playing video and closes a paused one; locked always closes', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env, { playing: true });
+  env.advance(70);
+  await setIdle(env, 'idle');
+  assert.ok(videos(env)[20], 'a video playing is still watched while nobody touches the mouse');
+  env.advance(5);
+  await beat(env, { playing: true, watchedDeltaSec: 15 });
+  env.advance(5);
+  await setIdle(env, 'locked');
+  assert.deepEqual(videos(env), {});
+  const [watched] = ytSessions(env);
+  assert.deepEqual([watched.durationSec, watched.yt.watchedSec], [80, 20]);
+
+  // While locked, heartbeats open nothing.
+  await beat(env, { playing: true, watchedDeltaSec: 15 });
+  assert.deepEqual(videos(env), {});
+
+  // Back to active, a paused video in front opens; idle then closes it.
+  await setIdle(env, 'active');
+  env.advance(1);
+  await beat(env, { playing: false });
+  assert.ok(videos(env)[20]);
+  env.advance(60);
+  await setIdle(env, 'idle');
+  assert.deepEqual(videos(env), {});
+  assert.deepEqual(ytSessions(env).map((s) => s.durationSec), [80, 60]);
+});
+
+test('leaving the video: its last heartbeat, sent from the next page, closes it and opens nothing', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env, { playing: true });
+  env.advance(8);
+  // In-page navigation to the home: the URL changes, then the content script sends the
+  // old video's last heartbeat from the new page.
+  env.tab(20).url = 'https://www.youtube.com/';
+  await beat(env, { playing: false, watchedDeltaSec: 8 });
+  assert.deepEqual(videos(env), {});
+  assert.deepEqual(ytSessions(env).map((s) => [s.durationSec, s.yt.watchedSec]), [[8, 8]]);
+});
+
+test('a tab behind that leaves its video, or closes, ends the video with the time since the last heartbeat', async () => {
+  const env = await setup();
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  env.state.tabs.push({ id: 20, windowId: 1, active: false, url: WATCH, title: 'Video di prova - YouTube' });
+  await beat(env, { playing: true, mode: 'background_audio' });
+  env.advance(12);
+  await navigate(env, 20, 'https://site-b.test/', 'Sito B'); // the page unloads: no last heartbeat
+  assert.deepEqual(videos(env), {});
+  assert.deepEqual(ytSessions(env).map((s) => [s.mode, s.durationSec, s.yt.watchedSec]), [['background_audio', 12, 12]]);
+
+  env.state.tabs.push({ id: 21, windowId: 1, active: false, url: WATCH, title: 'Video di prova - YouTube' });
+  await beat(env, { playing: true, mode: 'background_audio' }, { tabId: 21 });
+  env.advance(7);
+  env.state.tabs = env.state.tabs.filter((tab) => tab.id !== 21);
+  await env.chrome.tabs.onRemoved.dispatch(21, { windowId: 1 });
+  assert.deepEqual(ytSessions(env).map((s) => s.durationSec), [12, 7]);
+});
+
+test('after a sleep the video closes at lastSeen; a playing video whose heartbeats stopped closes uncredited', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env, { playing: true });
+  env.advance(10);
+  await beat(env, { playing: true, watchedDeltaSec: 10 });
+  env.advance(600); // the PC slept
+  await beat(env, { playing: true, watchedDeltaSec: 610 });
+  // Closed at the last sign of life; the heartbeat after the sleep starts a new session,
+  // and the time it reports lies before that start.
+  assert.deepEqual(ytSessions(env).map((s) => [s.durationSec, s.yt.watchedSec]), [[10, 10]]);
+  assert.equal(videos(env)[20].data.yt.watchedSec, 0);
+
+  env.advance(30);
+  await env.alarm();
+  env.advance(30);
+  await env.alarm();
+  env.advance(40); // 100 s without a heartbeat, though the alarm still saw the page
+  await env.alarm();
+  assert.deepEqual(videos(env), {});
+  // Ends at the last checkpoint, so the record already written is replaced, not left over.
+  assert.deepEqual(ytSessions(env).map((s) => [s.durationSec, s.yt.watchedSec]), [[10, 10], [60, 0]]);
+});
+
+test('while meta.paused is set, heartbeats record nothing', async () => {
+  const env = await setup();
+  env.db.paused = { until: null };
+  await openWatchPage(env);
+  await beat(env, { playing: true });
+  env.advance(20);
+  await beat(env, { playing: true, watchedDeltaSec: 15 });
+  assert.deepEqual(videos(env), {});
+  await env.tracker.flush();
+  assert.deepEqual(env.sessions(), []);
+});
+
+test('a missing channel comes from the ytMeta cache, else from one oEmbed lookup that fills the stored sessions', async () => {
+  const asked = [];
+  const env = await setup({
+    lookupMeta: async (videoId) => {
+      asked.push(videoId);
+      return { title: 'Titolo oEmbed', channel: 'Canale oEmbed', channelUrl: 'https://www.youtube.com/@oembed' };
+    },
+  });
+  env.db.ytMeta.set('cached00001', { videoId: 'cached00001', title: 'In cache', channel: 'Canale in cache', channelUrl: null });
+  await activate(env, { id: 20, url: 'https://www.youtube.com/shorts/cached00001' });
+  await beat(env, { videoId: 'cached00001', isShort: true, title: null, channel: null, channelUrl: null, playing: true });
+  assert.deepEqual(asked, [], 'a cached video is not looked up');
+  assert.equal(videos(env)[20].data.title, 'In cache');
+  assert.equal(videos(env)[20].data.url, 'https://www.youtube.com/shorts/cached00001');
+
+  env.advance(10);
+  await navigate(env, 20, 'https://www.youtube.com/shorts/short000002');
+  await beat(env, { videoId: 'cached00001', isShort: true, title: null, channel: null, watchedDeltaSec: 10 });
+  await beat(env, { videoId: 'short000002', isShort: true, title: 'Short di prova', channel: null, playing: true });
+  env.advance(10);
+  await beat(env, { videoId: 'short000002', isShort: true, title: 'Short di prova', channel: null, playing: true, watchedDeltaSec: 10 });
+  await env.tracker.flush();
+
+  assert.deepEqual(asked, ['short000002'], 'one lookup per video');
+  assert.deepEqual(env.db.ytMeta.get('short000002'), {
+    videoId: 'short000002',
+    title: 'Titolo oEmbed',
+    channel: 'Canale oEmbed',
+    channelUrl: 'https://www.youtube.com/@oembed',
+    fetchedAt: at(10, 0, 10),
+  });
+  assert.deepEqual(
+    ytSessions(env).map((s) => [s.yt.videoId, s.title, s.yt.channel, s.yt.isShort]),
+    [
+      ['cached00001', 'In cache', 'Canale in cache', true],
+      ['short000002', 'Short di prova', 'Canale oEmbed', true],
+    ],
+  );
+});
+
+test('readHeartbeat refuses anything but a well-formed heartbeat; videoMayContinue is the B1 video exception', () => {
+  assert.equal(readHeartbeat({ type: 'debug-flush' }), null);
+  assert.equal(readHeartbeat({ type: 'yt-heartbeat', videoId: '../x' }), null);
+  const read = readHeartbeat({ type: 'yt-heartbeat', videoId: 'abc', mode: 'weird', watchedDeltaSec: -3, title: '  ' });
+  assert.deepEqual([read.mode, read.watchedDeltaSec, read.title, read.playing], ['foreground', 0, null, false]);
+  assert.equal(videoMayContinue('active', false), true);
+  assert.equal(videoMayContinue('idle', true), true);
+  assert.equal(videoMayContinue('idle', false), false);
+  assert.equal(videoMayContinue('locked', true), false);
 });

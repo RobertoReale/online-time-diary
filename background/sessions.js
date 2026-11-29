@@ -74,7 +74,32 @@ export function closeActivity(activity, now, { minSec = DEFAULT_MIN_SEC, updated
     partStart = partEnd;
     id = newId();
   }
+  shareWatchedTime(records);
   return records;
+}
+
+/** Seconds rounded to the millisecond, so shares carry no float noise. */
+function roundSec(sec) {
+  return Math.round(sec * 1000) / 1000;
+}
+
+/**
+ * The per-day parts of one activity each start with a copy of the whole activity's
+ * `yt.watchedSec`, which would count a video watched across midnight twice. Shares it
+ * among the parts in proportion to their durations instead; the last part takes the
+ * rounding remainder, so the parts add up to the whole. `durationSec` is already per part.
+ */
+function shareWatchedTime(records) {
+  const watchedSec = records[0]?.yt?.watchedSec;
+  if (records.length < 2 || !Number.isFinite(watchedSec)) return;
+  const totalMs = records.at(-1).end - records[0].start;
+  let leftSec = watchedSec;
+  records.forEach((record, i) => {
+    const shareSec =
+      i === records.length - 1 ? leftSec : roundSec((watchedSec * (record.end - record.start)) / totalMs);
+    record.yt.watchedSec = shareSec;
+    leftSec = roundSec(leftSec - shareSec);
+  });
 }
 
 /**
