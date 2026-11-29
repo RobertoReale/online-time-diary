@@ -104,6 +104,7 @@ export function createFakeChrome() {
     runtime: {
       onStartup: fakeEvent(),
       onInstalled: fakeEvent(),
+      onMessage: fakeEvent(),
     },
   };
 

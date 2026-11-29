@@ -132,6 +132,10 @@ one, named so that deleting the behaviour fails the test.
     past.
 11. **Only B2 (the content script) creates sessions for `/watch` and `/shorts`.** The tab
     tracker skips them; otherwise every video's time is counted twice (B1, last rule).
+    Video activities are kept per tab, next to the tab activity (owner's decision at
+    M2.3): a video playing in a hidden or unfocused tab and the page in front are both
+    recorded, as sessions that overlap in time. Background time is shown apart
+    (`backgroundSec`), and totals (M3.1 on) must not count the overlap twice.
 12. **A blacklisted domain is never written to the database, and a "solo dominio" domain
     is written without URL path and without title** (B7). From M8.1 every write path goes
     through one filter function.
@@ -386,11 +390,20 @@ through a listener installed with `serviceWorker.evaluate` that at least one
 **Spec.** B2 bullets "Nel service worker", the `ytSeen` bullet, the oEmbed bullet; B1
 "Eccezione video". Milestone M2 acceptance.
 
+**Decision (owner, after the first run stopped: headless Chromium never reports a tab
+as hidden).** Video activities are kept separately, one per tab, next to the tab
+tracker's activity, and their sessions may overlap the page in front (invariant 11; README
+"Differences from the spec"). The e2e test reaches `background_audio` through the focus
+half of the mode rule, with Playwright's focus emulation off on the watch page; the
+"hidden" half stays covered by the unit test of `computeMode('hidden', false)`.
+
 **Change.**
-- In the service worker, `yt-heartbeat` drives the current activity with key
+- In the service worker, `yt-heartbeat` drives the video activity of its tab with key
   `yt:<videoId>:<mode>`: same key → extend; different key → close and open. `yt` fields
   set from the message, `watchedSec` summed from `watchedDeltaSec`, `source: 'youtube'`,
-  `mode` from the message. A paused video in the foreground stays the same session.
+  `mode` from the message. A paused video in the foreground stays the same session. At a
+  flush or close between two heartbeats, the time since the last heartbeat that said
+  "playing" is credited (and not counted again by the next heartbeat).
 - Every recorded video adds `<videoId>|<day>` to `ytSeen`.
 - When title or channel is missing, look up `ytMeta`, else fetch
   `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=<id>&format=json`
@@ -400,16 +413,24 @@ through a listener installed with `serviceWorker.evaluate` that at least one
 - Idle exception: `idle` does not close an activity whose tab is YouTube with a video
   playing; `locked` always closes.
 
+- `content/youtube.js` sends `maxPositionSec` in the heartbeat.
+- `background/sessions.js`: a session split at midnight shares `yt.watchedSec` between its
+  parts in proportion to their durations instead of copying it into each (unit test).
+
 **Blast radius.** `background/service-worker.js`, `background/tracker.js`, a small
-`background/yt-meta.js` if useful. Do not change the B1 rules except the idle exception.
+`background/yt-meta.js` if useful; by the owner's decision also `background/sessions.js`
+(midnight split) and `content/youtube.js` (`maxPositionSec`). Do not change the B1 rules
+except the idle exception.
 
 **Done when.** Both gates pass, and `tests/e2e/youtube.spec.js` asserts, on the fixture:
-play 20 s, pause 10 s, play 10 s, flush → one session with `watchedSec` 30 ± 2 and
-`durationSec` 40 ± 2; with the tab hidden behind another page (`bringToFront` on a second
-routed page) while playing → a session with `mode: 'background_audio'`; no session with
-`source: 'tab'` exists for the `/watch` URL (invariant 11). If headless Chromium does not
-report the tab as hidden, stop and report. `MANUAL-CHECKS.md`: `## M2 — YouTube sul PC`
-(watch a video, pause, switch tab with audio, watch 3 Shorts; check on the debug page).
+play 20 s, pause 10 s, play 10 s, flush (no pause before it) → one session with
+`watchedSec` 30 ± 2 and `durationSec` 40 ± 2; with focus emulation off on the watch page
+(`Emulation.setFocusEmulationEnabled({ enabled: false })`) and `bringToFront` on a second
+routed page while playing → a session with `mode: 'background_audio'`, alongside the
+second page's tab session; no session with `source: 'tab'` exists for the `/watch` URL
+(invariant 11). README records the overlap and that headless Chromium never reports a
+background tab as hidden. `MANUAL-CHECKS.md`: `## M2 — YouTube sul PC` (watch a video,
+pause, switch tab with audio, watch 3 Shorts; check on the debug page).
 
 ## 6. PHASE M3 — Dashboard
 
@@ -838,7 +859,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M1.4 Debug page and the three-page acceptance test
 - [x] M2.1 Fake YouTube page and the content script's pure core
 - [x] M2.2 Content script runtime: player, navigation, heartbeats
-- [ ] M2.3 YouTube sessions in the service worker
+- [x] M2.3 YouTube sessions in the service worker
 - [ ] M3.1 Daily summary and the data-changed message
 - [ ] M3.2 Dashboard shell and the Oggi view
 - [ ] M3.3 YouTube view for today

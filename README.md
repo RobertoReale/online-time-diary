@@ -6,12 +6,11 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking, no dashboard yet. The service worker records the time spent on the
-active tab of the focused Chrome window (see "Tab tracker" below) as sessions in the local
-database; the way to see them so far is the debug page (see "Debug page" below).
-On YouTube video pages, `content/youtube.js` follows the player and sends `yt-heartbeat`
-messages to the service worker (see "YouTube content script" below); the service worker does
-not record them yet (task M2.3).
+Status: PC tracking with YouTube in detail, no dashboard yet. The service worker records
+the time spent on the active tab of the focused Chrome window (see "Tab tracker" below) and,
+from the heartbeats of `content/youtube.js`, every YouTube video watched on the PC (see
+"YouTube content script" and "YouTube sessions" below) as sessions in the local database;
+the way to see them so far is the debug page (see "Debug page" below).
 The popup the manifest names (`popup/popup.html`) arrives with a later task.
 
 ## Install in developer mode
@@ -51,8 +50,8 @@ temporary browser profile per test, through the harness `tests/e2e/harness.js`:
 The tests never reach the internet: the `context` fixture aborts every request that is not
 one of the extension's own files, and `routeFixtures` aborts every URL not in its map.
 Tests drive the service worker through `serviceWorker.evaluate(...)` and the debug hooks
-in `self.diarioDebug` (`allSessions()`, `seed(sessions)`, `clearAll()`, `flush()`,
-`setIdleOverride(state)`).
+in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `clearAll()`,
+`flush()`, `setIdleOverride(state)`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -70,7 +69,8 @@ background/
   service-worker.js    service worker entry: opens the database, defines self.diarioDebug
   db.js                Dexie schema (version 1, frozen) and access helpers
   sessions.js          pure "current activity" logic: open, checkpoint, close (midnight split), wake-up
-  tracker.js           tab tracker: Chrome events and alarm → current activity → session records
+  tracker.js           tracker: Chrome events, alarm and yt-heartbeats → tab and video activities → session records
+  yt-meta.js           oEmbed lookup (through a passed-in fetchImpl), metadata merge, ytSeen rows
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
@@ -84,7 +84,8 @@ tests/
   invariants.test.js   guards for the invariants of PLAN.md section 2
   utils.test.js        unit tests for shared/utils.js
   sessions.test.js     unit tests for background/sessions.js
-  tracker.test.js      unit tests for background/tracker.js, on a fake chrome.*
+  tracker.test.js      unit tests for background/tracker.js, on a fake chrome.*: tabs and YouTube videos
+  yt-meta.test.js      unit tests for background/yt-meta.js, with a stubbed request function
   youtube-content.test.js  unit tests for content/youtube.js: pure core, heartbeats, start-up
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
@@ -97,7 +98,8 @@ tests/
     tracker.spec.js        three pages and tab switches give three sessions (±2 s); a Google search
     debug-page.spec.js     the debug page lists sessions newest first; "Salva ora", "Aggiorna"
     vendored-libs.spec.js  lib/ files load in Chromium at the pinned versions
-    youtube.spec.js        the fake watch page, played 5 s, sends heartbeats of its video
+    youtube.spec.js        the fake watch page: heartbeats; play/pause/play gives one session (±2 s);
+                           a video behind another page is background_audio; no tab session for /watch
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -129,7 +131,7 @@ Chrome was closed) is closed at its last-seen time. While `meta.paused` is set (
 `until` null meaning indefinitely) nothing is recorded and the icon shows the badge "II";
 the tracker reads it on every event and alarm, so a pause or its end takes effect within
 30 s, and an expired pause is removed. `self.diarioDebug.flush()` closes and writes the
-current activity, then opens a new one for the same tab.
+current activity and every video activity, then opens new ones for the same tabs.
 
 ## YouTube content script
 
@@ -143,7 +145,7 @@ sends the runtime message
 
 ```
 { type: 'yt-heartbeat', ts, videoId, title, channel, channelUrl, isShort,
-  videoDurationSec, currentTime, playing, mode, watchedDeltaSec }
+  videoDurationSec, currentTime, maxPositionSec, playing, mode, watchedDeltaSec }
 ```
 
 every 15 s while the video plays and at once on opening a video, play, pause, end, and a
@@ -151,6 +153,37 @@ change of mode (`foreground` / `background_audio`). `watchedDeltaSec` is the tim
 since the previous heartbeat, so a lost message loses at most 15 s; on a video change the
 previous video gets a last heartbeat with `playing: false` and its unsent time. While an ad
 shows, `currentTime` and `videoDurationSec` are null, since the element's are the ad's.
+`maxPositionSec` is the furthest point reached, ignoring seeks.
+
+## YouTube sessions
+
+The tracker (`background/tracker.js`) turns the heartbeats into sessions with
+`source: 'youtube'`, keeping one video activity per tab, next to the tab activity (see
+"Differences from the spec"). Its key is `yt:<videoId>:<mode>`: a heartbeat with the same
+key extends it, a different one (another video, or a change between `foreground` and
+`background_audio`) closes it and opens a new one. The `yt` fields come from the
+heartbeats; `watchedSec` is the sum of their `watchedDeltaSec`, plus, when a session is
+written between two heartbeats (the checkpoint, a close, `diarioDebug.flush()`), the time
+since the last heartbeat that said "playing"; a flushed video remembers that credit so the
+next heartbeat does not count it twice.
+
+- A paused video in the foreground stays the same session while its tab is in front:
+  `durationSec` grows, `watchedSec` does not. A paused video in the background is closed.
+- The idle rule has the spec's video exception: `idle` does not close a video that is
+  playing; `locked` always closes it. Pause (`meta.paused`) records nothing.
+- A video is closed when its tab closes or leaves it (its last heartbeat arrives from the
+  next page and opens nothing), after a sleep at its last-seen time, and, when its
+  heartbeats stop for more than 90 s while it was playing, without crediting the silence.
+- When the page gave no title or channel, the service worker looks in the `ytMeta` table,
+  else asks `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=<id>&format=json`
+  once per video, caches `title`, `author_name` and `author_url` in `ytMeta` and fills the
+  gaps of the open activity and of the sessions already stored. That request is one of the
+  only two the extension makes (PLAN.md invariant 1); it carries no cookie, and the service
+  worker's request function refuses any other URL.
+- Every recorded session of a video adds `<videoId>|<day>` to `ytSeen`, which the phone
+  history sync (B3) will use to avoid counting the same video twice.
+- A video watched across midnight is split like any session, and its `watchedSec` is shared
+  between the two days in proportion to their durations.
 
 ## Debug page
 
@@ -189,6 +222,22 @@ included. Do not edit them by hand. To refresh one:
    `package-lock.json`, the copied file and this README together.
 
 ## Differences from the spec
+
+- **A YouTube video and the page in front can be recorded at the same time.** The spec
+  keeps one current activity. A video playing in a hidden or unfocused tab while the user
+  reads another page is two things at once, and one slot would lose either the page or the
+  video; so each tab playing a video has its own video activity, next to the tab activity,
+  and their sessions overlap in time. Background time is the sessions with
+  `mode: 'background_audio'` (the summary's `backgroundSec`); totals built from the sessions
+  (task M3.1) must not count the overlap twice. Decision of the owner, recorded in PLAN.md
+  task M2.3.
+- **Headless Chromium never reports a tab behind another as hidden.** Under Playwright,
+  `document.visibilityState` stays `visible` when another page is brought to the front, a
+  tab is switched or the window minimized, and focus emulation keeps every page focused. The
+  end-to-end test of `background_audio` therefore turns focus emulation off on the watch page
+  (`Emulation.setFocusEmulationEnabled({ enabled: false })`), so it loses the focus when
+  another page comes to the front; the "hidden" half of the rule is covered by the unit test
+  of `computeMode`. In real Chrome both halves apply.
 
 - **The current activity is also copied to `chrome.storage.local`.** The spec keeps it in
   `chrome.storage.session` only, but Chrome empties that area when the browser closes and

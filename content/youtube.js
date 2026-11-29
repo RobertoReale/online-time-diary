@@ -210,6 +210,7 @@ function createHeartbeatTracker({ send }) {
       isShort,
       videoDurationSec: snapshot.player.durationSec,
       currentTime: snapshot.player.currentTime,
+      maxPositionSec: roundSec(counter.maxPositionSec),
       playing,
       mode: snapshot.mode,
       watchedDeltaSec,

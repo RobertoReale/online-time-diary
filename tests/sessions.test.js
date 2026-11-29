@@ -175,6 +175,30 @@ test('an activity across two midnights gives one session per day', () => {
   assert.equal(new Set(sessions.map((s) => s.id)).size, 3);
 });
 
+test('a video watched across midnight shares watchedSec between the days by duration, counted once', () => {
+  // 23:59:00 - 00:02:00: 60 s before midnight and 120 s after, 90 s of playback in all.
+  const activity = openActivity(
+    { ...VIDEO, yt: { ...VIDEO.yt, watchedSec: 90, maxPositionSec: 700 } },
+    new Date(2026, 10, 29, 23, 59).getTime(),
+  );
+  const sessions = closeActivity(activity, new Date(2026, 10, 30, 0, 2).getTime());
+  assert.deepEqual(
+    sessions.map((s) => [s.day, s.durationSec, s.yt.watchedSec]),
+    [
+      ['2026-11-29', 60, 30],
+      ['2026-11-30', 120, 60],
+    ],
+  );
+  // Facts about the video itself are not shares: every part keeps them.
+  assert.ok(sessions.every((s) => s.yt.videoDurationSec === 1260 && s.yt.maxPositionSec === 700));
+  // The activity itself is untouched, and odd shares still add up to the whole.
+  assert.equal(activity.data.yt.watchedSec, 90);
+  const odd = openActivity({ ...VIDEO, yt: { ...VIDEO.yt, watchedSec: 10 } }, new Date(2026, 10, 29, 23, 0).getTime());
+  const parts = closeActivity(odd, new Date(2026, 11, 1, 1, 0).getTime());
+  assert.equal(parts.length, 3);
+  assert.equal(Math.round(parts.reduce((total, s) => total + s.yt.watchedSec, 0) * 1000), 10_000);
+});
+
 test('an activity ending exactly at midnight is not split', () => {
   const activity = openActivity(TAB, at(23, 59));
   const sessions = closeActivity(activity, new Date(2026, 10, 30).getTime());
