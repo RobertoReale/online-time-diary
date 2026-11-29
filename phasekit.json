@@ -1,0 +1,78 @@
+{
+  "workingDir": ".",
+  "codeDir": ".",
+
+  "plan": "PLAN.md",
+  "prompts": "PROMPTS.md",
+  "logDir": ".phasekit/logs",
+
+  "model": "opus",
+  "effort": "high",
+
+  "mainBranch": "master",
+  "branchPrefix": "plan/phase-",
+  "requireCleanTree": true,
+  "autoCompact": 400000,
+  "verify": "full",
+
+  "review": true,
+  "reviewModel": "agy:gemini-4-hydrogen-high",
+  "reviewEffort": "high",
+
+  "arbiter": true,
+  "arbiterModel": "opus",
+  "arbiterEffort": "high",
+
+  "fixRounds": ["same", "opus/xhigh"],
+
+  "autoTier": true,
+  "tiers": {
+    "mechanical": "sonnet",
+    "standard": "opus",
+    "hard": "opus/xhigh"
+  },
+  "limitFallback": ["agy:gemini-4-hydrogen-high"],
+
+  "usageLimit": {
+    "maxRetries": 6,
+    "waitMinutes": 20
+  },
+
+  "gates": [
+    { "name": "unit", "cwd": ".", "run": "npm test", "paths": ["**", "!docs/", "!*.md"] },
+    { "name": "e2e", "cwd": ".", "run": "npx playwright test", "paths": ["**", "!docs/", "!*.md"] }
+  ],
+
+  "autoSequence": [
+    { "target": "M0.1", "tier": "standard" },
+    { "target": "M0.2", "tier": "hard", "note": "Playwright harness with the extension loaded: everything after depends on it" },
+    { "target": "M1.1", "tier": "standard" },
+    { "target": "M1.2", "tier": "hard" },
+    { "target": "M1.3", "tier": "hard" },
+    { "target": "M1.4", "tier": "standard" },
+    { "target": "M2.1", "tier": "standard" },
+    { "target": "M2.2", "tier": "standard" },
+    { "target": "M2.3", "tier": "hard" },
+    { "target": "M3.1", "tier": "standard" },
+    { "target": "M3.2", "tier": "hard" },
+    { "target": "M3.3", "tier": "standard" },
+    { "target": "M3.4", "tier": "standard" },
+    { "target": "M3.5", "tier": "mechanical" },
+    { "target": "M4.1", "tier": "standard" },
+    { "target": "M4.2", "tier": "mechanical" },
+    { "target": "M4.3", "tier": "standard" },
+    { "target": "M4.4", "tier": "standard" },
+    { "target": "M5.1", "tier": "standard" },
+    { "target": "M5.2", "tier": "standard" },
+    { "target": "M6.1", "tier": "standard" },
+    { "target": "M6.2", "tier": "hard" },
+    { "target": "M6.3", "tier": "standard" },
+    { "target": "M6.4", "tier": "standard" },
+    { "target": "M6.5", "tier": "hard", "note": "DECISION GATE: stops for the owner's saved history page unless tests/fixtures/private/feed-history-real.html exists" },
+    { "target": "M7.1", "tier": "standard" },
+    { "target": "M7.2", "tier": "standard" },
+    { "target": "M8.1", "tier": "standard" },
+    { "target": "M8.2", "tier": "standard" },
+    { "target": "M8.3", "tier": "standard" }
+  ]
+}
