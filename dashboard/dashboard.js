@@ -1,6 +1,7 @@
 // Dashboard (spec B5): the navigation between the six views and the "Oggi" view. It reads
 // the database directly (extension pages share its origin with the service worker), draws
-// what dashboard/today-model.js computes, and redraws when the service worker announces
+// what dashboard/today-model.js and, for the YouTube section, dashboard/youtube-model.js
+// compute, and redraws when the service worker announces
 // `{ type: 'data-changed', day }` for today, or every 30 s as a safety net. Nothing
 // leaves the browser.
 
@@ -19,6 +20,14 @@ import {
   sessionRows,
   dayBounds,
 } from './today-model.js';
+import {
+  YOUTUBE_COLUMNS,
+  youtubeByDevice,
+  youtubeChannels,
+  longestVideos,
+  watchedByHour,
+  youtubeSearches,
+} from './youtube-model.js';
 
 /** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
 const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
@@ -140,11 +149,11 @@ function chartTheme() {
 
 function applyChartTheme(chart) {
   const { text, grid } = chartTheme();
-  const { x, y } = chart.options.scales;
-  x.ticks.color = text;
-  x.title.color = text;
-  x.grid.color = grid;
-  y.ticks.color = text;
+  for (const axis of Object.values(chart.options.scales)) {
+    axis.ticks.color = text;
+    axis.title.color = text;
+    axis.grid.color = grid;
+  }
 }
 
 /** The bars by category, with Chart.js (vendored, global `Chart`); minutes on the axis. */
@@ -188,7 +197,10 @@ function renderCategoryChart(summary) {
   categoryChart.update();
 }
 
-/** Fills the list `id` with `items`, each `{ name, detail, sec }`, or with `emptyText`. */
+/**
+ * Fills the list `id` with `items`, each `{ name, detail, sec }` (or `timeText` in place
+ * of the length of `sec`), or with `emptyText`.
+ */
 function renderRanking(id, items, emptyText) {
   const list = byId(id);
   if (items.length === 0) {
@@ -196,11 +208,11 @@ function renderRanking(id, items, emptyText) {
     return;
   }
   list.replaceChildren(
-    ...items.map(({ name, detail, sec }) => {
+    ...items.map(({ name, detail, sec, timeText }) => {
       const item = element('li');
       const label = element('span', { className: 'name', text: name, title: name });
       if (detail) label.append(' ', element('span', { className: 'detail', text: detail }));
-      item.append(label, element('span', { className: 'time', text: formatDuration(sec) }));
+      item.append(label, element('span', { className: 'time', text: timeText ?? formatDuration(sec) }));
       return item;
     }),
   );
@@ -226,6 +238,131 @@ function renderRankings(day, summary, sessions) {
     (summary.youtube?.topChannels ?? []).slice(0, TOP_SHOWN).map(({ channel, sec }) => ({ name: channel, sec })),
     'Nessun canale oggi.',
   );
+}
+
+// ---------------------------------------------------------------------------------------
+// The YouTube section of "Oggi" (spec B5, "Vista YouTube")
+
+/** The rows of the per-device numbers: label, value and text of one column's counts. */
+const YOUTUBE_ROWS = [
+  { metric: 'watched', label: 'Minuti guardati', value: (c) => c.watchedMinutes, text: (c) => `${c.watchedMinutes} min` },
+  { metric: 'videos', label: 'Video', value: (c) => c.videos, text: (c) => String(c.videos) },
+  { metric: 'shorts', label: 'Shorts', value: (c) => c.shorts, text: (c) => String(c.shorts) },
+  {
+    metric: 'background',
+    label: 'Minuti in sottofondo',
+    value: (c) => c.backgroundMinutes,
+    text: (c) => `${c.backgroundMinutes} min`,
+  },
+];
+
+function renderYoutubeNumbers(day, sessions) {
+  const counts = youtubeByDevice(day, sessions);
+  byId('yt-numbers').tBodies[0].replaceChildren(
+    ...YOUTUBE_ROWS.map((row) => {
+      const tr = element('tr');
+      tr.dataset.metric = row.metric;
+      const head = element('th', { text: row.label });
+      head.scope = 'row';
+      tr.append(head);
+      for (const column of YOUTUBE_COLUMNS) {
+        const cell = element('td', { className: column.key, text: row.text(counts[column.key]) });
+        cell.dataset.device = column.key;
+        cell.dataset.value = String(row.value(counts[column.key]));
+        tr.append(cell);
+      }
+      return tr;
+    }),
+  );
+}
+
+let hourChart = null;
+let hourSeconds = [];
+
+/** The bar colour of the hour chart: the page's accent, which follows light and dark. */
+function accentColor() {
+  return getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+}
+
+/** Playback minutes by hour of the day, with Chart.js; all 24 hours on the axis. */
+function renderHourChart(day, sessions) {
+  hourSeconds = watchedByHour(day, sessions);
+  const any = hourSeconds.some((sec) => sec > 0);
+  byId('yt-hour-chart-box').hidden = !any;
+  byId('yt-hour-empty').hidden = any;
+  if (!any) return;
+  const minutes = hourSeconds.map((sec) => Math.round((sec / 60) * 10) / 10);
+  if (hourChart) {
+    hourChart.data.datasets[0].data = minutes;
+    hourChart.update();
+    return;
+  }
+  const labels = hourSeconds.map((_, hour) => String(hour).padStart(2, '0'));
+  hourChart = new Chart(byId('yt-hour-chart'), {
+    type: 'bar',
+    data: { labels, datasets: [{ data: minutes, backgroundColor: accentColor(), borderRadius: 3 }] },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: (items) => `${items[0].label}:00–${items[0].label}:59`,
+            label: (item) => formatDuration(hourSeconds[item.dataIndex]),
+          },
+        },
+      },
+      scales: {
+        x: { title: { display: false }, ticks: {}, grid: { display: false } },
+        y: { beginAtZero: true, title: { display: true, text: 'minuti' }, ticks: {}, grid: {} },
+      },
+    },
+  });
+  applyChartTheme(hourChart);
+  hourChart.update();
+}
+
+function renderYoutube(day, sessions) {
+  renderYoutubeNumbers(day, sessions);
+  renderRanking(
+    'yt-channels',
+    youtubeChannels(day, sessions).map(({ channel, watchedSec, videos }) => ({
+      name: channel,
+      detail: videos === 1 ? '1 video' : `${videos} video`,
+      sec: watchedSec,
+    })),
+    'Nessun canale oggi.',
+  );
+  renderRanking(
+    'yt-longest',
+    longestVideos(day, sessions).map((video) => ({
+      name: video.title || 'Video senza titolo',
+      detail: [video.channel, video.isShort ? 'Short' : null, `guardato ${formatDuration(video.watchedSec)}`]
+        .filter(Boolean)
+        .join(' · '),
+      sec: video.videoDurationSec,
+    })),
+    'Nessun video oggi.',
+  );
+  const searches = youtubeSearches(day, sessions);
+  const list = byId('yt-searches');
+  if (searches.length === 0) {
+    list.replaceChildren(element('li', { className: 'empty muted', text: 'Nessuna ricerca su YouTube oggi.' }));
+  } else {
+    list.replaceChildren(
+      ...searches.map((search) => {
+        const item = element('li');
+        item.dataset.id = search.id;
+        const label = element('span', { className: 'name', text: search.query, title: search.query });
+        label.append(' ', element('span', { className: 'detail', text: search.device }));
+        item.append(element('span', { className: 'time', text: search.time }), label);
+        return item;
+      }),
+    );
+  }
+  renderHourChart(day, sessions);
 }
 
 function renderSessionList(day, sessions) {
@@ -277,6 +414,7 @@ async function renderToday() {
     renderTimeline(day, sessions);
     renderCategoryChart(summary);
     renderRankings(day, summary, sessions);
+    renderYoutube(day, sessions);
     renderSessionList(day, sessions);
     document.body.dataset.day = day;
     const now = Date.now();
@@ -325,11 +463,15 @@ chrome.runtime.onMessage.addListener((message) => {
 
 setInterval(refreshToday, SAFETY_REFRESH_MS);
 
-// The chart's text and grid follow the light or dark scheme; the page itself does it in CSS.
+// The charts' text, grid and accent follow the light or dark scheme; the page itself does
+// it in CSS.
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (!categoryChart) return;
-  applyChartTheme(categoryChart);
-  categoryChart.update();
+  if (hourChart) hourChart.data.datasets[0].backgroundColor = accentColor();
+  for (const chart of [categoryChart, hourChart]) {
+    if (!chart) continue;
+    applyChartTheme(chart);
+    chart.update();
+  }
 });
 
 showCurrentView();

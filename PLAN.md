@@ -862,7 +862,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M2.3 YouTube sessions in the service worker
 - [x] M3.1 Daily summary and the data-changed message
 - [x] M3.2 Dashboard shell and the Oggi view
-- [ ] M3.3 YouTube view for today
+- [x] M3.3 YouTube view for today
 - [ ] M3.4 Settimana / Mese view, YouTube included
 - [ ] M3.5 Popup
 - [ ] M4.1 Classifier engine

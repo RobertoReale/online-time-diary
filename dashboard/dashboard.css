@@ -360,3 +360,61 @@ table.sessions td.number {
   color: var(--muted);
   font-size: 0.75rem;
 }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* YouTube section (spec B5, "Vista YouTube") */
+
+table.yt-numbers {
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+}
+
+table.yt-numbers th,
+table.yt-numbers td {
+  padding: 0.35rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+table.yt-numbers th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+table.yt-numbers th[scope='row'] {
+  text-align: left;
+  padding-left: 0;
+}
+
+table.yt-numbers td.total {
+  font-weight: 600;
+}
+
+.yt-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem 1.5rem;
+}
+
+.yt-part {
+  min-width: 0;
+}
+
+.card h4.yt-hours-title {
+  margin-top: 1.25rem;
+}
+
+.yt-hours-box {
+  height: 220px;
+}

@@ -6,7 +6,8 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking with YouTube in detail, and the dashboard's "Oggi" view. The service
+Status: PC tracking with YouTube in detail, and the dashboard's "Oggi" view with its
+YouTube section. The service
 worker records the time spent on the active tab of the focused Chrome window (see "Tab
 tracker" below) and, from the heartbeats of `content/youtube.js`, every YouTube video
 watched on the PC (see "YouTube content script" and "YouTube sessions" below) as sessions
@@ -80,6 +81,7 @@ dashboard/
   dashboard.html, dashboard.js, dashboard.css
                        dashboard: navigation between the six views, the "Oggi" view
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
+  youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
@@ -96,6 +98,7 @@ tests/
   summary.test.js      unit tests for background/summary.js: hours, devices, overlap, YouTube, throttle
   youtube-content.test.js  unit tests for content/youtube.js: pure core, heartbeats, start-up
   today-model.test.js  unit tests for dashboard/today-model.js and shared/categories.js
+  youtube-model.test.js  unit tests for dashboard/youtube-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -110,7 +113,8 @@ tests/
     youtube.spec.js        the fake watch page: heartbeats; play/pause/play gives one session (±2 s);
                            a video behind another page is background_audio; no tab session for /watch
     summary.spec.js        a write stores the day's summary and sends data-changed, once per 5 s
-    dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the six views
+    dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the six views;
+                           the YouTube section: minutes and Shorts per device, searches in time order
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -250,12 +254,34 @@ transaction. A day stored before the summaries existed gets its summary computed
   Sessions of an `unknown` device have no lane;
 - the bars by category (Chart.js, minutes), the top sites, and the top videos and
   channels (10 of each);
+- a YouTube section (spec B5, "Vista YouTube"), described below;
 - the chronological list of the day's sessions.
+
+The YouTube section shows, for the PC, the phone and the whole day: minutes watched,
+number of videos, number of Shorts and minutes in the background. They are measured like
+the summary's `youtube` block, so the "Totale" column matches it: minutes watched add up
+each video session's playback time, background minutes the full length of the background
+sessions, videos and Shorts are distinct ids (a video seen on both devices counts on each
+device and once in the total; sessions of an `unknown` device count only in the total).
+Below them:
+
+- the top channels by playback time, with how many distinct videos of each;
+- the longest videos, by their own length (`yt.videoDurationSec`), with the time watched;
+  videos whose length is not known are left out of this list;
+- the YouTube searches of the day (sessions with `search.engine === 'youtube'`) in time
+  order, with the device. Coming back to the same results page, with no other YouTube
+  search in between, is listed once;
+- the minutes watched by hour of the day (Chart.js bars). A session records how much was
+  played, not when, so its playback time is spread over the hours it spans, in proportion.
+
+The week and month YouTube view and the comparison with the previous week come with the
+"Settimana / Mese" view.
 
 The page redraws when the service worker sends `{ type: 'data-changed', day }` for today,
 and every 30 s as a safety net, without reloading. Light and dark follow the system
-setting (`prefers-color-scheme`), the chart included. What the view shows is computed by
-the pure `dashboard/today-model.js`, which is tested in node. Each category has one fixed
+setting (`prefers-color-scheme`), the charts included. What the view shows is computed by
+the pure `dashboard/today-model.js` and, for the YouTube section,
+`dashboard/youtube-model.js`, both tested in node. Each category has one fixed
 colour, defined once in `shared/categories.js`, the same in every view and in both
 schemes. That file holds only the names and colours of spec B4's categories for now; the
 classification rules come with M4.
