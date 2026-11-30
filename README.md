@@ -20,8 +20,9 @@ Each session is classified into a category (see "Classifier"). Each day gets a s
 a journal for an LLM (see "Daily summary" and "Daily journal"). The privacy lists, the
 pause, retention, deletion and backup are in "Impostazioni". Of the past data (the spec's
 A2, milestone M9 of the plan), this PC's Chrome history from before the installation is
-imported (see "History backfill"); of the Google Takeout import, only the file parsers exist
-(see "Takeout parsers").
+imported (see "History backfill"); of the Google Takeout import, the file parsers and the
+import engine exist (see "Takeout parsers" and "Takeout import"), not yet its page in
+"Impostazioni".
 
 ## Use
 
@@ -109,6 +110,8 @@ background/
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
   backfill.js          this PC's Chrome history before live recording (M9.1): pure planBackfill; adapter
                        with progress in meta.backfill, run after the install and on demand
+  takeout-import.js    Google Takeout import (M9.3): pure planTakeoutImport (dedup, exact phone starts,
+                       estimates); the writer, with progress in meta.takeoutImport, driven by a message
   yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
                        deduplication into phone sessions; alarm adapter (modes 1 and 2)
 content/
@@ -135,7 +138,8 @@ popup/
                        toolbar popup: today's three numbers, pause buttons, "Apri dashboard"
   popup-model.js       pure: popup summary values, pause targets and status text
 shared/
-  utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
+  utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page
+                       kinds, a stable 64-bit string hash (hashString)
   categories.js        the categories of spec B4, their fixed colours and default classification rules
   explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
   privacy.js           pure privacy settings and applyPrivacy, the filter every session is written through
@@ -173,6 +177,8 @@ tests/
   backup.test.js       unit tests for background/backup.js: file format, merge by key, reminder and its texts
   takeout-parse.test.js  unit tests for shared/takeout.js: detection of the English and Italian fixtures,
                        ads and removed videos, title verbs, decoded queries, local days, 50,000 records
+  takeout-import.test.js  unit tests for background/takeout-import.js: every rule of the plan against fixed
+                       sessions, estimates, the same events twice, the writer's batches, progress and resume
   backfill.test.js     unit tests for background/backfill.js: planning (cut-off, devices, ids, transitions,
                        estimates, YouTube fields), the adapter's progress, batches, install run and resume
   journal-model.test.js  unit tests for dashboard/journal-model.js
@@ -214,6 +220,8 @@ tests/
     backfill.spec.js       the install sets trackingStartedAt and runs the backfill; two chrome.history.addUrl
                            visits before it become two backfill sessions; a second run adds nothing;
                            in a batch mixing a stored id and a new one, the stored session is left as it is
+    takeout-import.spec.js the takeout-import message: past sessions added and classified, a yt_account video
+                           made exact, summaries recomputed, progress messages; importing again changes nothing
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -500,6 +508,72 @@ else is `unknown`.
 Queries always come from the link, never from the title. Every event has a `sourceKey`,
 the same in every export of the same record: `yt-watch|<time ms>|<videoId>`,
 `search|<time ms>|<engine>:<query>` or `page|<time ms>|<normalized url>`.
+
+## Takeout import
+
+`background/takeout-import.js` turns the parsers' events into sessions (PLAN.md task M9.3;
+spec A2; invariant 13). The pure `planTakeoutImport(events, existing, { trackingStartedAt,
+backfillOldest, now })` returns `{ add, update, skipped }`: the new session records, the
+`{ key, day, changes }` updates of stored sessions, and a count per reason of the events
+that became nothing. Every new session has the id `takeout-<hashString(sourceKey)>` (a
+64-bit hash, `shared/utils.js`), `source: 'takeout'`, `timePrecision: 'exact'` and
+`estimated: true`, so importing the same events again adds nothing.
+
+Of the videos of one video and day, the earliest gives the `yt_account` session of that
+video and day (spec B3b) its exact start: `start` and `end` move together (the estimated
+duration stays), `timePrecision` becomes `exact`, and nothing else changes; the day cannot
+change, since the match is by day. A session already exact is left alone. This applies
+before `trackingStartedAt` too: the history page's first read records the last week, days
+before live recording began, and without it those videos would be counted twice.
+
+Before `trackingStartedAt` (the past, `device: 'unknown'`):
+- any other video is skipped when a session of the same `yt.videoId` starts within ±10
+  minutes (a backfilled visit), otherwise added; a YouTube Music video keeps the
+  `music.youtube.com` address, so the classifier's rules make it "musica e podcast";
+- a search is skipped when a session with the same `search.engine` and `search.query` starts
+  within ±10 minutes, otherwise added with `durationSec: 0` and the address of its results
+  page;
+- a page is added only when older than `backfillOldest`, the start of the oldest visit the
+  backfill imported (`meta.backfill.oldest`; when null, the backfill covers nothing). A
+  video page gets `yt.videoId`, a results page its `search`, as in the backfill.
+
+The ±10-minute rule compares with the sessions as the import leaves them, so importing the
+same events again decides the same way. The pages added by the same import count: a video
+or a search that is also in Takeout's Chrome history becomes one session, not two. A
+`yt_account` start made exact by the import counts at its exact time. A start that is
+still a placeholder (`timePrecision` `day` or `approx`: B3b's noon or read time) never
+counts, since it is not a viewing.
+
+From `trackingStartedAt` on, live recording has the searches and the pages, which are
+skipped. Any other video with a session that day that is not from Takeout (the PC's, or a
+phone visit B3a read) is skipped. Every other video is added with `device: 'phone'`: one
+the 20-minute sync missed, or another viewing of a video it recorded once that day.
+
+Durations are estimated for the added sessions only, per device (the past's `unknown`, the
+phone's), in time order: a video lasts until the next event, at most 20 minutes; a page
+until the next event, at most 5 minutes, 1 minute for the last; a search 0; never past
+midnight.
+
+The skip reasons are `invalid` (not a parser event), `duplicate` (the same record twice
+among the events), `imported` (its session is stored), `recorded` (it matches a recorded
+session), `live` (a search or page from `trackingStartedAt` on), `covered` (a page the
+backfill covers) and `filtered` (dropped by the privacy filter while writing).
+
+An extension page sends `{ type: 'takeout-import', events }`; the answer is `{ ok: true,
+state, added, updated, skipped, oldest, newest, ... }` or `{ ok: false, error }`. The
+writer reads the stored sessions the events can match (by id, by `yt.videoId`, and those
+with a search in the window of the past searches), plans, then writes the new sessions
+1,000 at a time through the tracker's write path (privacy filter, classifier, `ytSeen`
+rows; an id already stored is skipped) without their summaries, applies the updates 1,000
+at a time, and at last recomputes the summaries of every touched day, 50 days per
+transaction. Progress is in `meta.takeoutImport`: `state` goes `planning`, `writing`
+(`done` of `total` sessions), `summaries` (`done` of `total` days), `done`, or `error`;
+with `added`, `updated`, `skipped`, `oldest`, `newest` (the earliest and latest start
+imported or made exact) and `days` (the days whose summary is still due). After every step
+the same object goes to the extension pages as a `takeout-import-progress` message. Imports
+never overlap. A stop of the worker ends the writing (the events lived in the message); at
+the next start the summaries of the days already written are recomputed and the import ends
+`interrupted`, and importing the same files again writes only what is missing.
 
 ## YouTube history page parser
 
