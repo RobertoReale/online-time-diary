@@ -5,6 +5,7 @@
 
 import { DEFAULT_CATEGORY } from './sessions.js';
 import { computeDaySummary } from './summary.js';
+import { localDay, nextLocalMidnight } from '../shared/utils.js';
 
 /** Consecutive sessions on the same site closer than this become one block (spec B6). */
 export const MERGE_GAP_MS = 2 * 60 * 1000;
@@ -310,4 +311,91 @@ export function buildJournal(day, sessions, summary) {
     ...notesLines(sum).map((line) => `- ${line}`),
   ];
   return `${lines.join('\n')}\n`;
+}
+
+// --- When journals are built, and what is copied for an LLM (spec B6, "Quando" and
+// "Esportazione") ---------------------------------------------------------------------
+
+/** The two lines of context put before journals copied for an LLM (spec B6). */
+export const LLM_CONTEXT_LINES = Object.freeze([
+  "Questi sono i dati della mia attività online (PC e telefono, YouTube compreso), registrati sul mio computer dall'estensione Diario Attività; gli orari sono nel formato 24 ore.",
+  'Le stime sono sempre indicate: "~" davanti a un orario e "(stimato)" dopo una durata segnano valori stimati (il telefono non misura quanto resto su una pagina), "(durata non misurata)" un video di cui so solo che è stato aperto, "ora non nota" un\'attività di cui si conosce solo il giorno.',
+]);
+
+/** `YYYY-MM-DD (weekday)`, the day as the journal's heading writes it. */
+export function dayWithWeekday(day) {
+  return `${day} (${weekdayOf(day)})`;
+}
+
+/** Local midnight at the start of `day` (`YYYY-MM-DD`). */
+function dayStart(day) {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year, month - 1, date).getTime();
+}
+
+/** The next local 00:05 strictly after `now`: when yesterday's journal is built (spec B6). */
+export function nextJournalBuildTime(now) {
+  const d = new Date(now);
+  const todayAt = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 5).getTime();
+  return todayAt > now ? todayAt : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 5).getTime();
+}
+
+/** `YYYY-MM-DD` of the day before the one containing `now`. */
+export function previousDay(now) {
+  const d = new Date(now);
+  return localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime());
+}
+
+/**
+ * True when `journal` (a `journals` row, `{ day, text, builtAt }`) holds the whole of `day`:
+ * it was built after the day ended. A journal built during its day (today's, on request)
+ * lacks the rest of the day and is built again.
+ */
+export function journalIsComplete(journal, day) {
+  return (
+    typeof journal?.text === 'string' && Number.isFinite(journal.builtAt) && journal.builtAt >= nextLocalMidnight(dayStart(day))
+  );
+}
+
+/**
+ * The days the start-up catch-up builds (spec B6, "all'avvio si generano i giorni mancanti"):
+ * among `sessionDays` (the days that have data), those before `today` without a complete
+ * journal among `journals`, oldest first. Today's is built only on request.
+ */
+export function journalDaysToBuild(sessionDays, journals, today) {
+  const stored = new Map((journals ?? []).map((journal) => [journal.day, journal]));
+  return [...new Set(sessionDays ?? [])].filter((day) => day < today && !journalIsComplete(stored.get(day), day)).sort();
+}
+
+/** The `journals` row of `day`, built at `builtAt` from the day's sessions and summary. */
+export function journalRecord(day, sessions, summary, builtAt) {
+  return { day, text: buildJournal(day, sessions, summary), builtAt };
+}
+
+/** Journals (Markdown texts, oldest first) one after the other, as the `.md` export holds them. */
+export function concatJournals(texts) {
+  return texts.join('\n');
+}
+
+/** What "Copia per LLM" copies: the two lines of context, then the journals (spec B6). */
+export function llmText(texts) {
+  return `${LLM_CONTEXT_LINES.join('\n')}\n\n${concatJournals(texts)}`;
+}
+
+/**
+ * One session as a line of the journal's timeline, without merging or leaving anything
+ * out: what the "testo per LLM" export of Esplora lists. Videos and searches read as in the
+ * journal; a page adds its title: `HH:MM–HH:MM · device · category · site — "title" (N min)`.
+ */
+export function sessionLine(s) {
+  if (isVideo(s)) return videoLine(s);
+  if (isSearch(s)) return searchLine(s);
+  const estimated = isEstimated(s);
+  const time = timeText({ start: s.start, end: s.end, approx: isApprox(s), estimated, dayOnly: dayOnly(s) });
+  const sec = Number.isFinite(s.durationSec) ? s.durationSec : (s.end - s.start) / 1000;
+  const duration = sec < 60 ? `${Math.max(0, Math.round(sec))} s` : formatDuration(sec);
+  let text = `${time} · ${deviceLabel(s.device)} · ${s.category || DEFAULT_CATEGORY} · ${s.domain || 'sito sconosciuto'}`;
+  const title = oneLine(s.title);
+  if (title) text += ` — "${title}"`;
+  return `${text} (${estimated ? `${duration}, stimato` : duration})`;
 }

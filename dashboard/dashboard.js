@@ -1,10 +1,11 @@
 // Dashboard (spec B5): the navigation between the six views, "Oggi", "Settimana / Mese",
-// "Esplora", "Categorie" and the first part of "Impostazioni". It reads the database directly (extension pages share its origin with
+// "Esplora", "Categorie", "Diario" and the first part of "Impostazioni". It reads the database directly (extension pages share its origin with
 // the service worker), draws what the pure models compute, and redraws when the service
 // worker announces `{ type: 'data-changed', day }`, or every 30 s as a safety net.
 // Nothing leaves the browser.
 
-import { db, getMeta, setMeta, putRule, deleteRule, putOverride, deleteOverride } from '../background/db.js';
+import { db, getMeta, setMeta, putRule, deleteRule, putOverride, deleteOverride, storeJournal } from '../background/db.js';
+import { concatJournals, llmText } from '../background/journal.js';
 import { RECLASSIFY_META_KEY } from '../background/classifier.js';
 import { computeDaySummary } from '../background/summary.js';
 import { localDay } from '../shared/utils.js';
@@ -85,7 +86,18 @@ import {
   resultRow,
   sessionsToCsv,
   sessionsToJson,
+  sessionsToLlmText,
 } from './explore-model.js';
+import {
+  daysInRange,
+  isDay,
+  journalFileName,
+  journalJsonExport,
+  journalPlan,
+  journalStatusText,
+  orderedRange,
+  shiftDay,
+} from './journal-model.js';
 
 /** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
 const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
@@ -131,6 +143,7 @@ function showCurrentView() {
   else if (view === 'settimana') refreshPeriod();
   else if (view === 'esplora') refreshExplore();
   else if (view === 'categorie') refreshCategories();
+  else if (view === 'diario') refreshJournal();
   else if (view === 'impostazioni') refreshSettings();
 }
 
@@ -1812,14 +1825,18 @@ async function exportResults(kind) {
   const now = Date.now();
   if (kind === 'csv') {
     downloadText(CSV_BOM + sessionsToCsv(sessions), 'text/csv;charset=utf-8', exportFileName('csv', now));
+  } else if (kind === 'llm') {
+    downloadText(sessionsToLlmText(sessions, { state, totals, now }), 'text/plain;charset=utf-8', exportFileName('txt', now));
   } else {
     downloadText(sessionsToJson(sessions, { state, totals, now }), 'application/json', exportFileName('json', now));
   }
-  byId('explore-status').textContent = `Esportate ${sessions.length} sessioni in ${kind.toUpperCase()}`;
+  const format = kind === 'llm' ? 'testo per LLM' : kind.toUpperCase();
+  byId('explore-status').textContent = `Esportate ${sessions.length} sessioni in ${format}`;
 }
 
 byId('explore-export-csv').addEventListener('click', () => exportResults('csv'));
 byId('explore-export-json').addEventListener('click', () => exportResults('json'));
+byId('explore-export-llm').addEventListener('click', () => exportResults('llm'));
 
 byId('explore-recategorize-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -1897,6 +1914,178 @@ async function renderSettings() {
 const refreshSettings = createRefresher('impostazioni', renderSettings);
 
 // ---------------------------------------------------------------------------------------
+// "Diario" (spec B5, row "Diario"; B6, "Quando" and "Esportazione")
+
+/** The day the picker shows: its value when it is a day, yesterday (the last whole day) otherwise. */
+function chosenJournalDay() {
+  const value = byId('journal-day').value;
+  return isDay(value) ? value : shiftDay(localDay(Date.now()), -1);
+}
+
+/** The period of "Copia per LLM" and "Esporta" (`{ from, to }`), or null when a date is missing. */
+function chosenJournalPeriod() {
+  const from = byId('journal-from').value;
+  const to = byId('journal-to').value;
+  return isDay(from) && isDay(to) ? orderedRange(from, to) : null;
+}
+
+/** Makes the period the one day `day`: what choosing a day does. */
+function setJournalPeriod(day) {
+  byId('journal-from').value = day;
+  byId('journal-to').value = day;
+}
+
+/**
+ * The journals of `days` (oldest first, consecutive), as `journalPlan` says: complete
+ * stored journals as they are, the others built now from the sessions and stored. A copy or
+ * an export is a request, so today's journal is built for it (spec B6).
+ */
+async function journalsOf(days) {
+  if (days.length === 0) return [];
+  const first = days[0];
+  const last = days[days.length - 1];
+  const [stored, dataDays] = await Promise.all([
+    db.journals.where('day').between(first, last, true, true).toArray(),
+    db.sessions.where('day').between(first, last, true, true).uniqueKeys(),
+  ]);
+  const builtAt = Date.now();
+  const journals = [];
+  for (const step of journalPlan(days, stored, dataDays)) {
+    journals.push(step.action === 'build' ? await storeJournal(step.day, builtAt) : step.journal);
+  }
+  return journals;
+}
+
+function showJournal(day, journal, isToday) {
+  const text = byId('journal-text');
+  text.hidden = !journal;
+  text.textContent = journal?.text ?? '';
+  let built = '';
+  if (journal) built = journalStatusText(journal, day);
+  else if (isToday) built = 'Il diario di oggi si genera su richiesta: la giornata non è ancora finita.';
+  byId('journal-built').textContent = built;
+  byId('journal-empty').hidden = Boolean(journal) || isToday;
+  const build = byId('journal-build');
+  build.hidden = !isToday;
+  build.textContent = journal ? 'Rigenera il diario di oggi' : 'Genera il diario di oggi';
+  document.body.dataset.journalDay = day;
+}
+
+async function renderJournal() {
+  const status = byId('journal-status');
+  const today = localDay(Date.now());
+  const day = chosenJournalDay();
+  const picker = byId('journal-day');
+  picker.max = today;
+  if (picker.value !== day) picker.value = day;
+  byId('journal-next').disabled = day >= today;
+  if (!chosenJournalPeriod()) setJournalPeriod(day);
+  try {
+    // A past day missing its journal gets it now, as the start-up catch-up would; today's
+    // waits for "Genera il diario di oggi".
+    const journal = day === today ? await db.journals.get(day) : (await journalsOf([day]))[0];
+    showJournal(day, journal, day === today);
+    status.textContent = updatedStatusText();
+  } catch (error) {
+    status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+const refreshJournal = createRefresher('diario', renderJournal);
+
+function moveJournalDay(offset) {
+  const today = localDay(Date.now());
+  let day = shiftDay(chosenJournalDay(), offset);
+  if (day > today) day = today;
+  byId('journal-day').value = day;
+  setJournalPeriod(day);
+  refreshJournal();
+}
+
+byId('journal-prev').addEventListener('click', () => moveJournalDay(-1));
+byId('journal-next').addEventListener('click', () => moveJournalDay(1));
+byId('journal-day').addEventListener('change', () => {
+  const value = byId('journal-day').value;
+  if (isDay(value)) setJournalPeriod(value);
+  refreshJournal();
+});
+
+byId('journal-build').addEventListener('click', async () => {
+  const status = byId('journal-status');
+  try {
+    const journal = await storeJournal(localDay(Date.now()), Date.now());
+    await refreshJournal();
+    status.textContent = `Diario di oggi generato alle ${formatClock(journal.builtAt)}`;
+  } catch (error) {
+    status.textContent = `Impossibile generare il diario: ${error?.message ?? error}`;
+  }
+});
+
+/** The journals of the chosen period, or null (with a message) when there are none. */
+async function periodJournals() {
+  const status = byId('journal-status');
+  const period = chosenJournalPeriod();
+  if (!period) {
+    status.textContent = 'Scegli la data di inizio e quella di fine.';
+    return null;
+  }
+  const journals = await journalsOf(daysInRange(period.from, period.to));
+  // Building may have given the day on screen its journal.
+  await refreshJournal();
+  if (journals.length === 0) {
+    status.textContent = 'Nessun diario in questo periodo.';
+    return null;
+  }
+  return { period, journals };
+}
+
+byId('journal-copy').addEventListener('click', async () => {
+  const status = byId('journal-status');
+  try {
+    const found = await periodJournals();
+    if (!found) return;
+    const { journals } = found;
+    await navigator.clipboard.writeText(llmText(journals.map((journal) => journal.text)));
+    status.textContent =
+      journals.length === 1
+        ? `Copiato negli appunti il diario del ${journals[0].day}`
+        : `Copiati negli appunti ${journals.length} diari`;
+  } catch (error) {
+    status.textContent = `Impossibile copiare: ${error?.message ?? error}`;
+  }
+});
+
+byId('journal-period-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = byId('journal-status');
+  try {
+    if (byId('journal-format').value === 'json') {
+      const period = chosenJournalPeriod();
+      if (!period) {
+        status.textContent = 'Scegli la data di inizio e quella di fine.';
+        return;
+      }
+      const [sessions, summaries] = await Promise.all([
+        db.sessions.where('day').between(period.from, period.to, true, true).toArray(),
+        db.summaries.where('day').between(period.from, period.to, true, true).toArray(),
+      ]);
+      const text = journalJsonExport({ ...period, sessions, summaries, now: Date.now() });
+      downloadText(text, 'application/json', journalFileName(period.from, period.to, 'json'));
+      status.textContent = `Esportate ${sessions.length} sessioni e ${summaries.length} riepiloghi in JSON`;
+      return;
+    }
+    const found = await periodJournals();
+    if (!found) return;
+    const { period, journals } = found;
+    const text = concatJournals(journals.map((journal) => journal.text));
+    downloadText(text, 'text/markdown;charset=utf-8', journalFileName(period.from, period.to, 'md'));
+    status.textContent = journals.length === 1 ? 'Esportato 1 diario' : `Esportati ${journals.length} diari`;
+  } catch (error) {
+    status.textContent = `Impossibile esportare: ${error?.message ?? error}`;
+  }
+});
+
+// ---------------------------------------------------------------------------------------
 // Start-up
 
 window.addEventListener('hashchange', showCurrentView);
@@ -1908,6 +2097,7 @@ chrome.runtime.onMessage.addListener((message) => {
   if (shownPeriodDays.has(message.day)) refreshPeriod();
   refreshExplore();
   refreshCategories();
+  if (message.day === document.body.dataset.journalDay) refreshJournal();
   refreshSettings();
 });
 
@@ -1916,6 +2106,7 @@ setInterval(() => {
   else if (currentView() === 'settimana') refreshPeriod();
   else if (currentView() === 'esplora') refreshExplore();
   else if (currentView() === 'categorie') refreshCategories();
+  else if (currentView() === 'diario') refreshJournal();
   else if (currentView() === 'impostazioni') refreshSettings();
 }, SAFETY_REFRESH_MS);
 

@@ -281,3 +281,39 @@ condizioni.
    - annotare cosa dice **"Sincronizzazioni"** (data dell'ultima lettura, esito, eventuali
      avvisi) e mandarlo a chi sviluppa l'estensione, senza titoli dei video né indirizzi
      dei siti.
+
+## M7 — Diario
+
+Serve a controllare che il diario di ieri si generi da solo e che un LLM (per esempio
+ChatGPT, Claude o Gemini) riesca a leggerlo. Conviene farla un giorno dopo aver usato il PC
+normalmente, con l'estensione attiva, per tutto il giorno prima.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard (dall'icona dell'estensione nella barra di Chrome, cliccare **"Apri
+   dashboard"**) e nella barra in alto cliccare **"Diario"**.
+3. La vista si apre sul giorno di **ieri**: sotto il titolo **"Il diario di un giorno"**
+   deve esserci la data di ieri, una riga **"Generato ..."** e il testo del diario, che
+   comincia con **"# Diario"**, la data e il giorno della settimana. Controllare che gli
+   orari e i siti della **"Timeline"** corrispondano, a grandi linee, a quello che si è
+   fatto ieri. Le righe con **"~"** o **"(stimato)"** sono stime (per esempio il telefono).
+4. Più in basso, in **"Copia ed esporta"**, le caselle **"Dal"** e **"Al"** devono avere
+   tutte e due la data di ieri. Cliccare **"Copia per LLM"**: in alto a destra deve
+   comparire **"Copiato negli appunti il diario del ..."**.
+5. Aprire un LLM in un'altra scheda, incollare (Ctrl+V) e scrivere sotto: **"come ho
+   passato la giornata?"**. Inviare.
+6. La risposta deve descrivere la giornata in modo sensato: le ore passate online, le
+   attività principali (studio, lavoro, YouTube, social...), i video guardati. Le prime
+   due righe incollate spiegano all'LLM di chi sono i dati e cosa vogliono dire le stime:
+   se l'LLM tratta come esatti i tempi del telefono, annotarlo.
+7. Tornare nella dashboard. Scegliere **"Diari (.md)"** in **"Formato"** e cliccare
+   **"Esporta"**: Chrome deve scaricare un file `diario-<data>.md` con lo stesso testo.
+   Scegliere poi **"Dati grezzi (.json)"** e cliccare di nuovo **"Esporta"**: deve
+   scaricare un file `diario-<data>.json`.
+8. Cliccare **"Successivo ›"** per passare a oggi: compare il pulsante **"Genera il
+   diario di oggi"**. Cliccarlo: compare il diario di oggi fino a questo momento, con la
+   scritta **"Provvisorio"**.
+9. Nella barra in alto cliccare **"Esplora"**, cercare una parola (per esempio il nome di
+   un sito visitato ieri) e cliccare **"Esporta testo per LLM"**: Chrome deve scaricare un
+   file `.txt` con le due righe di spiegazione, i filtri usati e le sessioni trovate, una
+   per riga.

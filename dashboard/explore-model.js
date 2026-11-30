@@ -1,8 +1,8 @@
 // What the "Esplora" view shows and exports (spec B5, "Vista Esplora": UI and actions).
 // The filtering, grouping and sorting are the Explore engine's (shared/explore.js); this
 // module adds what only the view needs: the view options kept in the URL next to the
-// filters, the interval of `start` to read from the database, the table rows, the CSV and
-// JSON exports, and the overrides of "cambia categoria a tutti". Pure: no chrome.*,
+// filters, the interval of `start` to read from the database, the table rows, the CSV,
+// JSON and "testo per LLM" exports, and the overrides of "cambia categoria a tutti". Pure: no chrome.*,
 // indexedDB or document (PLAN.md section 1, "Pure logic is separate from chrome.*").
 
 import {
@@ -19,6 +19,7 @@ import {
 import { DEFAULT_CATEGORY, overrideKey } from '../background/classifier.js';
 import { localDay } from '../shared/utils.js';
 import { DEVICE_LABELS, dayBounds, formatClock } from './today-model.js';
+import { LLM_CONTEXT_LINES, dayWithWeekday, formatDuration, sessionLine } from '../background/journal.js';
 
 /** How many session rows the view draws at most; the exports always hold every result. */
 export const ROWS_SHOWN = 500;
@@ -223,6 +224,62 @@ export function sessionsToJson(sessions, { state, totals, now = Date.now() } = {
     null,
     2,
   )}\n`;
+}
+
+/** The filters of `state` in words, for the "testo per LLM" export. */
+export function describeFilters(filters, now = Date.now()) {
+  const f = { ...filters };
+  const parts = [];
+  const { from, to } = resolveDateRange(f, now);
+  if (from && to) parts.push(from === to ? `giorno ${from}` : `dal ${from} al ${to}`);
+  else if (from) parts.push(`dal ${from}`);
+  else if (to) parts.push(`fino al ${to}`);
+  else parts.push('tutte le date');
+  if (f.text) parts.push(`testo "${f.text}"`);
+  if (f.device) parts.push(`dispositivo ${DEVICE_LABELS[f.device] ?? f.device}`);
+  if (f.type) parts.push(`tipo ${(TYPE_LABELS[f.type] ?? f.type).toLowerCase()}`);
+  if (f.category) parts.push(`categoria ${f.category}`);
+  if (f.site) parts.push(`sito ${f.site}`);
+  if (f.channel) parts.push(`canale ${f.channel}`);
+  if (f.hourFrom != null || f.hourTo != null) parts.push(`ore ${f.hourFrom ?? 0}–${f.hourTo ?? 24}`);
+  if (f.minDurationSec != null) {
+    const sec = f.minDurationSec;
+    parts.push(`durata minima ${sec % 60 === 0 ? `${sec / 60} min` : `${sec} s`}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * The "testo per LLM" export (spec B5, "Vista Esplora", actions): the two lines of context
+ * of the journal copy (spec B6), the filters in words, the totals shown on top, then every
+ * result in time order under its day's heading, one line each as in the journal's timeline
+ * (`journal.js` `sessionLine`). Results known only to their day close their day.
+ */
+export function sessionsToLlmText(sessions, { state, totals, now = Date.now() } = {}) {
+  const list = sessions ?? [];
+  const count = totals?.count ?? list.length;
+  const lines = [
+    ...LLM_CONTEXT_LINES,
+    '',
+    '# Risultati di una ricerca in Esplora',
+    `Filtri: ${describeFilters(state?.filters ?? {}, now)}`,
+    `Trovati: ${count} ${count === 1 ? 'elemento' : 'elementi'}, ${formatDuration(totals?.totalSec ?? 0)} in totale`,
+  ];
+  const byDay = new Map();
+  for (const s of list) {
+    if (!byDay.has(s.day)) byDay.set(s.day, []);
+    byDay.get(s.day).push(s);
+  }
+  const dayOnly = (s) => (s.timePrecision === 'day' ? 1 : 0);
+  for (const day of [...byDay.keys()].sort()) {
+    lines.push('', `## ${dayWithWeekday(day)}`);
+    const own = byDay
+      .get(day)
+      .sort((a, b) => dayOnly(a) - dayOnly(b) || a.start - b.start || String(a.id).localeCompare(String(b.id)));
+    for (const s of own) lines.push(`- ${sessionLine(s)}`);
+  }
+  if (list.length === 0) lines.push('', 'Nessuna sessione corrisponde ai filtri.');
+  return `${lines.join('\n')}\n`;
 }
 
 /** File name of an export made at `now`: `diario-esplora-YYYY-MM-DD-HHMM.<ext>`. */

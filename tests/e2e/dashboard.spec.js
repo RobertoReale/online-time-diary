@@ -317,7 +317,7 @@ test('the YouTube section of "Oggi" splits minutes and Shorts by device and list
   expect(errors).toEqual([]);
 });
 
-test('the navigation bar has the six views; the one not built yet says "In arrivo"', async ({
+test('the navigation bar has the six views and each one opens its own section', async ({
   context,
   extensionId,
 }) => {
@@ -382,7 +382,8 @@ test('the navigation bar has the six views; the one not built yet says "In arriv
   const journalView = page.locator('main > .view:visible');
   await expect(journalView).toHaveCount(1);
   await expect(journalView.locator('h2')).toHaveText('Diario');
-  await expect(journalView.locator('.coming')).toHaveText('In arrivo');
+  await expect(journalView.locator('.coming')).toHaveCount(0);
+  await expect(page.locator('#journal-empty')).toBeVisible();
   await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Diario');
   await links.filter({ hasText: 'Oggi' }).click();
   await expect(page.locator('#view-oggi')).toBeVisible();

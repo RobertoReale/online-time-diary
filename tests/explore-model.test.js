@@ -14,7 +14,10 @@ import {
   sessionHref,
   sessionsToCsv,
   sessionsToJson,
+  sessionsToLlmText,
+  describeFilters,
 } from '../dashboard/explore-model.js';
+import { LLM_CONTEXT_LINES } from '../background/journal.js';
 import { defaultFilters } from '../shared/explore.js';
 import { classify } from '../background/classifier.js';
 
@@ -276,4 +279,61 @@ test('bulkCategoryOverrides gives one URL override per page, which the classifie
     yt: { videoId: 'zzz', channel: 'C', isShort: false },
   });
   assert.notEqual(classify(otherVideo, [], overrides).category, 'studio');
+});
+
+test('describeFilters puts the active filters in words', () => {
+  const now = new Date(2026, 10, 30, 12, 0).getTime();
+  assert.equal(describeFilters(defaultFilters(), now), 'tutte le date');
+  assert.equal(
+    describeFilters(
+      {
+        ...defaultFilters(),
+        period: 'ieri',
+        text: 'python',
+        device: 'phone',
+        type: 'video',
+        category: 'studio',
+        site: 'example.com',
+        channel: 'Canale',
+        hourFrom: 22,
+        hourTo: 2,
+        minDurationSec: 120,
+      },
+      now,
+    ),
+    'giorno 2026-11-29 · testo "python" · dispositivo Telefono · tipo video · categoria studio · sito example.com · canale Canale · ore 22–2 · durata minima 2 min',
+  );
+  assert.equal(describeFilters({ ...defaultFilters(), from: '2026-11-01', to: '2026-11-29', minDurationSec: 30 }, now), 'dal 2026-11-01 al 2026-11-29 · durata minima 30 s');
+});
+
+test('sessionsToLlmText: context, filters, totals, then every result by day in time order', () => {
+  const now = new Date(2026, 10, 30, 12, 0).getTime();
+  // Out of order on purpose: the text is in time order whatever the view's sort.
+  const sessions = [
+    makeSession('b', [2026, 10, 29, 10, 0], 30, { category: 'studio', domain: 'b.test' }),
+    makeSession('a', [2026, 10, 28, 9, 0], 2, { category: 'lavoro', domain: 'a.test' }),
+    makeSession('c', [2026, 10, 29, 9, 15], 5, { category: 'studio', domain: 'c.test', title: '' }),
+  ];
+  const state = { filters: { ...defaultFilters(), period: '7giorni' } };
+  const text = sessionsToLlmText(sessions, { state, totals: { totalSec: 37 * 60, count: 3 }, now });
+  assert.equal(
+    text,
+    [
+      ...LLM_CONTEXT_LINES,
+      '',
+      '# Risultati di una ricerca in Esplora',
+      'Filtri: dal 2026-11-24 al 2026-11-30',
+      'Trovati: 3 elementi, 37 min in totale',
+      '',
+      '## 2026-11-28 (sabato)',
+      '- 09:00–09:02 · PC · lavoro · a.test — "Pagina a" (2 min)',
+      '',
+      '## 2026-11-29 (domenica)',
+      '- 09:15–09:20 · PC · studio · c.test (5 min)',
+      '- 10:00–10:30 · PC · studio · b.test — "Pagina b" (30 min)',
+      '',
+    ].join('\n'),
+  );
+  const empty = sessionsToLlmText([], { state, totals: { totalSec: 0, count: 0 }, now });
+  assert.match(empty, /Trovati: 0 elementi, 0 min in totale\n\nNessuna sessione corrisponde ai filtri\.\n$/);
 });

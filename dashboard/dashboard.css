@@ -836,6 +836,32 @@ table.rules-table td.priority-cell {
   justify-content: space-between;
 }
 
+/* Diario */
+
+.journal-head,
+.journal-controls,
+.journal-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem 0.8rem;
+}
+
+.journal-head {
+  justify-content: space-between;
+}
+
+.journal-text {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font: 0.9rem/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .explore-confirm {
   align-items: center;
   margin-top: 0.8rem;

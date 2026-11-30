@@ -363,6 +363,7 @@
           <div class="explore-action-group">
             <button type="button" class="btn" id="explore-export-csv">Esporta CSV</button>
             <button type="button" class="btn" id="explore-export-json">Esporta JSON</button>
+            <button type="button" class="btn" id="explore-export-llm">Esporta testo per LLM</button>
           </div>
           <form class="explore-action-group" id="explore-recategorize-form">
             <label class="field">
@@ -490,9 +491,53 @@
         <p class="empty" id="rules-empty" hidden>Nessuna regola trovata.</p>
       </section>
     </section>
-    <section class="view" data-view="diario" aria-labelledby="diario-title" hidden>
-      <h2 id="diario-title">Diario</h2>
-      <p class="coming">In arrivo</p>
+    <section class="view" id="view-diario" data-view="diario" aria-labelledby="diario-title" hidden>
+      <div class="view-head">
+        <h2 id="diario-title">Diario</h2>
+        <span id="journal-status" class="muted status" role="status"></span>
+      </div>
+
+      <section class="card" aria-labelledby="journal-day-title">
+        <div class="journal-head">
+          <h3 id="journal-day-title">Il diario di un giorno</h3>
+          <div class="journal-controls">
+            <button type="button" class="btn" id="journal-prev" aria-label="Giorno precedente">‹ Precedente</button>
+            <label class="field">
+              <span>Giorno</span>
+              <input type="date" id="journal-day">
+            </label>
+            <button type="button" class="btn" id="journal-next" aria-label="Giorno successivo">Successivo ›</button>
+            <button type="button" class="btn" id="journal-build" hidden>Genera il diario di oggi</button>
+          </div>
+        </div>
+        <p class="muted section-hint" id="journal-built"></p>
+        <pre class="journal-text" id="journal-text" hidden></pre>
+        <p class="empty" id="journal-empty" hidden>Nessuna attività registrata in questo giorno.</p>
+      </section>
+
+      <section class="card" aria-labelledby="journal-period-title">
+        <h3 id="journal-period-title">Copia ed esporta</h3>
+        <p class="muted section-hint">"Copia per LLM" mette negli appunti i diari del periodo, preceduti da due righe che spiegano di chi sono i dati e cosa significano le stime. "Esporta" salva i diari in un file <code>.md</code>, oppure le sessioni e i riepiloghi grezzi in un file <code>.json</code>.</p>
+        <form class="journal-period" id="journal-period-form" autocomplete="off">
+          <label class="field">
+            <span>Dal</span>
+            <input type="date" id="journal-from" required>
+          </label>
+          <label class="field">
+            <span>Al</span>
+            <input type="date" id="journal-to" required>
+          </label>
+          <button type="button" class="btn btn-primary" id="journal-copy">Copia per LLM</button>
+          <label class="field">
+            <span>Formato</span>
+            <select id="journal-format">
+              <option value="md">Diari (.md)</option>
+              <option value="json">Dati grezzi (.json)</option>
+            </select>
+          </label>
+          <button type="submit" class="btn" id="journal-export">Esporta</button>
+        </form>
+      </section>
     </section>
     <section class="view" id="view-impostazioni" data-view="impostazioni" aria-labelledby="impostazioni-title" hidden>
       <div class="view-head">
