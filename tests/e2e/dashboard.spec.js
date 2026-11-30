@@ -361,7 +361,16 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   await expect(page.locator('#queue-empty')).toBeVisible();
   await expect(page.locator('#overrides-empty')).toBeVisible();
 
-  for (const name of ['Esplora', 'Diario', 'Impostazioni']) {
+  await links.filter({ hasText: 'Esplora' }).click();
+  const exploreView = page.locator('main > .view:visible');
+  await expect(exploreView).toHaveCount(1);
+  await expect(exploreView.locator('h2')).toHaveText('Esplora');
+  await expect(exploreView.locator('.coming')).toHaveCount(0);
+  await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Esplora');
+  await expect(page.locator('#explore-count')).toHaveText('0');
+  await expect(page.locator('#explore-empty')).toBeVisible();
+
+  for (const name of ['Diario', 'Impostazioni']) {
     await links.filter({ hasText: name }).click();
     const view = page.locator('main > .view:visible');
     await expect(view).toHaveCount(1);
@@ -373,9 +382,10 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   await expect(page.locator('#view-oggi')).toBeVisible();
   expect(new URL(page.url()).hash).toBe('#oggi');
 
-  // A view can be opened from its address, and Esplora will keep its filters after "?".
+  // A view can be opened from its address, and Esplora keeps its filters after "?".
   await page.goto(`chrome-extension://${extensionId}/dashboard/dashboard.html#esplora?q=test`);
   await expect(page.locator('main > .view:visible h2')).toHaveText('Esplora');
+  await expect(page.locator('#explore-q')).toHaveValue('test');
 
   // Light and dark follow the system setting.
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);

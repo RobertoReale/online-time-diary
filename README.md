@@ -81,11 +81,12 @@ content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
-                       dashboard: navigation between the six views, "Oggi", "Settimana / Mese" and "Categorie"
+                       dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora" and "Categorie"
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
+  explore-model.js     pure: "Esplora" state in the hash, rows, CSV/JSON exports, bulk category overrides
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 popup/
   popup.html, popup.js, popup.css
@@ -113,6 +114,7 @@ tests/
   popup-model.test.js  unit tests for popup/popup-model.js
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
+  explore-model.test.js  unit tests for dashboard/explore-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -134,6 +136,8 @@ tests/
                            "II" badge, "Apri dashboard"
     classifier.spec.js     default rules seeded on install; service worker classifies recorded sessions against rules and overrides
     categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours
+    explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
+                           hash, grouping and sort, "cambia categoria a tutti", a click opens the page
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -282,7 +286,7 @@ B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazio
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
-"Oggi", "Settimana / Mese" and "Categorie" are built; the others say "In arrivo".
+"Oggi", "Settimana / Mese", "Esplora" and "Categorie" are built; the others say "In arrivo".
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -335,19 +339,46 @@ summaries. It also lets the user manage manual overrides, add/edit/delete classi
 rules and their priorities, add custom categories, and customize category colours (saved in
 `meta.categories` and shared across the dashboard views).
 
+"Esplora" (pure `dashboard/explore-model.js` on top of the Explore engine below) searches
+everything recorded. The URL hash is its state: the form writes the filters to
+`#esplora?...` (no new history entry per keystroke) and every redraw reads them back, so a
+search can be bookmarked; besides the engine's filter parameters, `raggruppa`, `ordina`
+and `verso` keep the group-by and sort when they are not the default (plain list, newest
+first). Each redraw reads with Dexie, on the `start` index, only the sessions of the
+date range (all of them when no period is set) and filters them in memory. It shows:
+
+- a search box and the combinable filters (period, or a custom "Dal" / "Al" range; device;
+  type; category; site; YouTube channel; hour range; minimum duration in minutes), group
+  by and sort, and "Azzera filtri";
+- the total time and the number of items found (overlapping time counted once);
+- the results as a table (at most 500 rows are drawn; the exports hold all of them) or
+  as one collapsible group per site, channel, day or category with its total time and
+  number of sessions. A result's title opens its page in a new tab (http and https only);
+- "Esporta CSV" and "Esporta JSON". The CSV (UTF-8 with a byte order mark, comma
+  separated, RFC 4180 quoting) has one header row and one row per result, in the shown
+  order; a text field starting with `=`, `+`, `-` or `@` gets a leading `'`, so a page
+  title cannot become a spreadsheet formula. The JSON holds the filters, the totals and
+  the sessions as stored;
+- "Cambia categoria a tutti": after a confirmation, it saves one URL override
+  (`url:<normalized URL>`) per distinct page among the results, in one transaction, so
+  exactly those pages change category (the rest of their site does not) and the service
+  worker reclassifies the past. Results without a URL are left as they are. The
+  overrides are listed, and can be removed, in "Categorie".
+
 The page redraws when the service worker sends `{ type: 'data-changed', day }` for a
 shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
 system setting (`prefers-color-scheme`), the charts included. What the views show is
 computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
-`dashboard/period-model.js` and `dashboard/categories-model.js`, all tested in node. Each
+`dashboard/period-model.js`, `dashboard/categories-model.js` and
+`dashboard/explore-model.js`, all tested in node. Each
 category has one fixed colour, defaulting to `shared/categories.js` (with any custom
 colours/categories stored in `meta.categories`), the same in every dashboard view and in
 both schemes.
 
 ## Explore engine
 
-`shared/explore.js` is the in-memory search behind the "Esplora" view (spec B5); the view
-itself comes in M5.2. `filterSessions(sessions, filters, { now })` applies every filter that
+`shared/explore.js` is the in-memory search behind the "Esplora" view (spec B5, see
+"Dashboard"). `filterSessions(sessions, filters, { now })` applies every filter that
 is set (unset filters are null, see `defaultFilters()`):
 
 - text: each word must appear, case-insensitive, in the title, URL, domain, YouTube channel

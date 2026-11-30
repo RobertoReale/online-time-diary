@@ -185,3 +185,49 @@ le sessioni già registrate e i totali del giorno.
      nuovo colore compaia uguale sia nella timeline sia nel grafico per categoria.
 7. Se una voce resta bloccata in coda o i totali in "Oggi" non si aggiornano, annotare il
    dominio/canale e la categoria scelta e mandarlo a chi sviluppa l'estensione.
+
+## M5 — Esplora
+
+Serve a controllare che la vista "Esplora" ritrovi quello che si è fatto: un video
+guardato ieri e un sito visitato una settimana fa, e che le esportazioni funzionino.
+Conviene farla dopo almeno una settimana di uso dell'estensione.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard (dall'icona dell'estensione nella barra di Chrome, cliccare **"Apri
+   dashboard"**) e nella barra in alto cliccare **"Esplora"**.
+3. **Un video guardato ieri.** Pensare a un video di YouTube visto ieri e ricordare una
+   parola del titolo o il nome del canale.
+   - Scrivere quella parola nella casella **"Cerca"**: dopo un attimo i risultati si
+     aggiornano da soli.
+   - In **"Periodo"** scegliere **"Ieri"** e in **"Tipo"** scegliere **"Video"**.
+   - Controllare che il video compaia nell'elenco, con la data di ieri, l'orario e la
+     durata giusti, e che in alto **"Tempo totale"** ed **"Elementi trovati"** abbiano
+     senso.
+   - Cliccare il titolo del video: deve aprirsi in una nuova scheda.
+4. **Un sito di una settimana fa.** Cliccare **"Azzera filtri"**, poi:
+   - in **"Periodo"** scegliere **"Personalizzato"** e, nei campi **"Dal"** e **"Al"**
+     che compaiono, mettere lo stesso giorno di circa una settimana fa;
+   - nel campo **"Sito"** scrivere il sito visitato quel giorno (per esempio
+     `wikipedia.org`);
+   - controllare che compaiano le pagine di quel sito di quel giorno.
+5. **Raggruppare e ordinare.** Cliccare **"Azzera filtri"**, scegliere **"Ultimi 7 giorni"**
+   e in **"Raggruppa per"** scegliere **"Sito"**: ogni sito mostra il tempo totale e il
+   numero di sessioni; cliccando sul nome si apre l'elenco delle sue sessioni. Provare
+   anche **"Ordina per"** → **"Durata"**.
+6. **La ricerca resta nell'indirizzo.** Con alcuni filtri impostati, aggiungere la pagina ai
+   preferiti di Chrome (la stellina), chiuderla e riaprirla dai preferiti: devono tornare
+   gli stessi filtri e gli stessi risultati.
+7. **Esportare.** Cliccare **"Esporta CSV"** e poi **"Esporta JSON"**: Chrome scarica due
+   file che iniziano con `diario-esplora-`. Aprire il file CSV (per esempio con Excel,
+   LibreOffice o Fogli Google): deve avere una riga di intestazione e poi una riga per
+   ogni elemento trovato, con lettere accentate leggibili. Se Excel mette tutto in una
+   colonna, usare "Dati" → "Testo in colonne" con la virgola come separatore.
+8. **Cambiare categoria a tutti (facoltativo).** Cercare qualcosa di preciso (per esempio
+   il titolo di una lezione), scegliere una categoria in **"Nuova categoria"**, cliccare
+   **"Cambia categoria a tutti"** e poi **"Conferma"**. Dopo qualche secondo le sessioni
+   trovate mostrano la nuova categoria; nella vista **"Categorie"**, in **"Correzioni
+   manuali"**, compare una correzione per ogni pagina, che si può togliere con
+   **"Rimuovi"** se serve.
+9. Se un video o un sito non si trova, o un'esportazione non parte, annotare cosa si
+   cercava, i filtri usati e mandarlo a chi sviluppa l'estensione.

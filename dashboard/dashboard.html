@@ -235,9 +235,145 @@
         <p class="empty" id="period-yt-hour-empty" hidden>Nessun video guardato in questo periodo.</p>
       </section>
     </section>
-    <section class="view" data-view="esplora" aria-labelledby="esplora-title" hidden>
-      <h2 id="esplora-title">Esplora</h2>
-      <p class="coming">In arrivo</p>
+    <section class="view" id="view-esplora" data-view="esplora" aria-labelledby="esplora-title" hidden>
+      <div class="view-head">
+        <h2 id="esplora-title">Esplora</h2>
+        <span id="explore-status" class="muted status" role="status"></span>
+      </div>
+
+      <section class="card" aria-label="Ricerca e filtri">
+        <form class="explore-form" id="explore-form" autocomplete="off">
+          <label class="field explore-search">
+            <span>Cerca</span>
+            <input type="search" id="explore-q" placeholder="Titolo, indirizzo, sito, canale o ricerca…">
+          </label>
+          <div class="explore-filters">
+            <label class="field">
+              <span>Periodo</span>
+              <select id="explore-period">
+                <option value="">Sempre</option>
+                <option value="oggi">Oggi</option>
+                <option value="ieri">Ieri</option>
+                <option value="7giorni">Ultimi 7 giorni</option>
+                <option value="30giorni">Ultimi 30 giorni</option>
+                <option value="personalizzato">Personalizzato</option>
+              </select>
+            </label>
+            <label class="field" id="explore-from-field" hidden>
+              <span>Dal</span>
+              <input type="date" id="explore-from">
+            </label>
+            <label class="field" id="explore-to-field" hidden>
+              <span>Al</span>
+              <input type="date" id="explore-to">
+            </label>
+            <label class="field">
+              <span>Dispositivo</span>
+              <select id="explore-device">
+                <option value="">Tutti</option>
+                <option value="pc">PC</option>
+                <option value="phone">Telefono</option>
+                <option value="unknown">Sconosciuto</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Tipo</span>
+              <select id="explore-type">
+                <option value="">Tutti</option>
+                <option value="pagina">Pagina</option>
+                <option value="video">Video</option>
+                <option value="short">Short</option>
+                <option value="ricerca">Ricerca</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Categoria</span>
+              <select id="explore-category">
+                <option value="">Tutte</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Sito</span>
+              <input type="text" id="explore-site" list="explore-site-list" placeholder="es. wikipedia.org">
+            </label>
+            <label class="field">
+              <span>Canale YouTube</span>
+              <input type="text" id="explore-channel" list="explore-channel-list" placeholder="Nome canale">
+            </label>
+            <label class="field field-hour">
+              <span>Dalle ore</span>
+              <input type="number" id="explore-hour-from" min="0" max="23" step="1" placeholder="0">
+            </label>
+            <label class="field field-hour">
+              <span>Alle ore</span>
+              <input type="number" id="explore-hour-to" min="1" max="24" step="1" placeholder="24">
+            </label>
+            <label class="field field-hour">
+              <span>Durata minima (min)</span>
+              <input type="number" id="explore-min-duration" min="0" step="1" placeholder="0">
+            </label>
+          </div>
+          <div class="explore-options">
+            <label class="field">
+              <span>Raggruppa per</span>
+              <select id="explore-group"></select>
+            </label>
+            <label class="field">
+              <span>Ordina per</span>
+              <select id="explore-sort"></select>
+            </label>
+            <label class="field">
+              <span>Verso</span>
+              <select id="explore-dir">
+                <option value="desc">Decrescente</option>
+                <option value="asc">Crescente</option>
+              </select>
+            </label>
+            <button type="button" class="btn" id="explore-reset">Azzera filtri</button>
+          </div>
+          <datalist id="explore-site-list"></datalist>
+          <datalist id="explore-channel-list"></datalist>
+        </form>
+      </section>
+
+      <div class="stats explore-stats">
+        <div class="stat">
+          <span class="stat-label">Tempo totale</span>
+          <span class="stat-value" id="explore-total">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Elementi trovati</span>
+          <span class="stat-value" id="explore-count">–</span>
+        </div>
+      </div>
+
+      <section class="card" aria-label="Azioni sui risultati">
+        <div class="explore-actions">
+          <div class="explore-action-group">
+            <button type="button" class="btn" id="explore-export-csv">Esporta CSV</button>
+            <button type="button" class="btn" id="explore-export-json">Esporta JSON</button>
+          </div>
+          <form class="explore-action-group" id="explore-recategorize-form">
+            <label class="field">
+              <span>Nuova categoria</span>
+              <select id="explore-new-category"></select>
+            </label>
+            <button type="submit" class="btn" id="explore-recategorize">Cambia categoria a tutti</button>
+          </form>
+        </div>
+        <div class="explore-confirm" id="explore-confirm" role="alert" hidden>
+          <span id="explore-confirm-text"></span>
+          <button type="button" class="btn btn-primary" id="explore-confirm-yes">Conferma</button>
+          <button type="button" class="btn" id="explore-confirm-no">Annulla</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="explore-results-title">
+        <h3 id="explore-results-title">Risultati</h3>
+        <div id="explore-results"></div>
+        <p class="empty" id="explore-empty" hidden>Nessuna sessione corrisponde ai filtri.</p>
+        <p class="muted section-hint" id="explore-truncated" hidden></p>
+      </section>
     </section>
     <section class="view" id="view-categorie" data-view="categorie" aria-labelledby="categorie-title" hidden>
       <div class="view-head">
