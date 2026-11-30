@@ -1,5 +1,5 @@
-// Dashboard (spec B5): the navigation between the six views, "Oggi", "Settimana / Mese"
-// and "Categorie". It reads the database directly (extension pages share its origin with
+// Dashboard (spec B5): the navigation between the six views, "Oggi", "Settimana / Mese",
+// "Esplora" and "Categorie". It reads the database directly (extension pages share its origin with
 // the service worker), draws what the pure models compute, and redraws when the service
 // worker announces `{ type: 'data-changed', day }`, or every 30 s as a safety net.
 // Nothing leaves the browser.
@@ -63,6 +63,22 @@ import {
   validateNewCategory,
   validateRuleInput,
 } from './categories-model.js';
+import { GROUP_BY, SORT_BY, defaultFilters, filterSessions, totalsOf } from '../shared/explore.js';
+import {
+  GROUP_LABELS,
+  ROWS_SHOWN,
+  SORT_LABELS,
+  arrangeResults,
+  bulkCategoryOverrides,
+  exploreHash,
+  exportFileName,
+  groupLabel,
+  loadBounds,
+  parseExploreHash,
+  resultRow,
+  sessionsToCsv,
+  sessionsToJson,
+} from './explore-model.js';
 
 /** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
 const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
@@ -106,6 +122,7 @@ function showCurrentView() {
   }
   if (view === 'oggi') refreshToday();
   else if (view === 'settimana') refreshPeriod();
+  else if (view === 'esplora') refreshExplore();
   else if (view === 'categorie') refreshCategories();
 }
 
@@ -1154,17 +1171,18 @@ const refreshCategories = createRefresher('categorie', () =>
 let reclassifyPollTimer = null;
 
 /**
- * Refreshes the Categorie view once the service worker finishes background
- * reclassification (`meta.reclassifyProgress` cleared), even when `data-changed` is
- * inside the 5 s throttle window after a previous edit.
+ * Refreshes `view` (Categorie, or Esplora after "cambia categoria a tutti") once the
+ * service worker finishes background reclassification (`meta.reclassifyProgress`
+ * cleared), even when `data-changed` is inside the 5 s throttle window after a previous
+ * edit.
  */
-function schedulePostReclassifyRefresh() {
+function schedulePostReclassifyRefresh(view = 'categorie', refresh = refreshCategories) {
   if (reclassifyPollTimer !== null) clearTimeout(reclassifyPollTimer);
   let sawActive = false;
   let attempts = 0;
   const check = async () => {
     reclassifyPollTimer = null;
-    if (currentView() !== 'categorie') return;
+    if (currentView() !== view) return;
     attempts += 1;
     const progress = await getMeta(RECLASSIFY_META_KEY).catch(() => undefined);
     if (progress) {
@@ -1172,7 +1190,7 @@ function schedulePostReclassifyRefresh() {
       reclassifyPollTimer = setTimeout(check, 250);
       return;
     }
-    await refreshCategories();
+    await refresh();
     if (!sawActive && attempts < 2) {
       reclassifyPollTimer = setTimeout(check, 350);
     }
@@ -1327,6 +1345,378 @@ byId('rules-list').addEventListener('click', async (event) => {
 });
 
 // ---------------------------------------------------------------------------------------
+// "Esplora" (spec B5, "Vista Esplora"). The URL hash is the state: the form writes it, and
+// every redraw reads it back, so a search can be bookmarked and the back button works.
+
+/** Wait after a keystroke in a text field before searching. */
+const EXPLORE_TYPING_DELAY_MS = 250;
+
+/** Byte order mark in front of the CSV: spreadsheet programs then read it as UTF-8. */
+const CSV_BOM = String.fromCharCode(0xfeff);
+
+/** What the last redraw showed: the state, every result in display order, the totals. */
+let exploreSnapshot = { state: parseExploreHash(''), sessions: [], totals: { totalSec: 0, count: 0 } };
+/** "Personalizzato" picked before any date is typed: nothing in the hash says so. */
+let exploreCustomPeriod = false;
+let exploreTypingTimer = null;
+/** Overrides of "cambia categoria a tutti" waiting for "Conferma". */
+let pendingRecategorize = null;
+/** Groups the user opened, by `<groupBy>:<key>`, kept open across redraws. */
+const openExploreGroups = new Set();
+
+function exploreInput(id) {
+  return byId(`explore-${id}`);
+}
+
+/** An integer typed in `input` within [min, max], or null. */
+function integerOf(input, min, max) {
+  const raw = input.value.trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/** The view state the form describes. */
+function readExploreForm() {
+  const period = exploreInput('period').value;
+  const custom = period === 'personalizzato';
+  exploreCustomPeriod = custom;
+  const text = (id) => exploreInput(id).value.trim() || null;
+  const minutes = Number(exploreInput('min-duration').value.trim() || NaN);
+  return {
+    filters: {
+      ...defaultFilters(),
+      text: text('q'),
+      period: custom || !period ? null : period,
+      from: custom ? exploreInput('from').value || null : null,
+      to: custom ? exploreInput('to').value || null : null,
+      device: exploreInput('device').value || null,
+      type: exploreInput('type').value || null,
+      category: exploreInput('category').value || null,
+      site: text('site'),
+      channel: text('channel'),
+      hourFrom: integerOf(exploreInput('hour-from'), 0, 23),
+      hourTo: integerOf(exploreInput('hour-to'), 1, 24),
+      minDurationSec: Number.isFinite(minutes) && minutes >= 0 ? Math.round(minutes * 60) : null,
+    },
+    groupBy: exploreInput('group').value,
+    sortBy: exploreInput('sort').value,
+    sortDir: exploreInput('dir').value,
+  };
+}
+
+/**
+ * Writes `value` into a form control. The field the user is typing in is left alone while
+ * a search is pending or when it already says the same (a trailing space, ...); a hash
+ * changed from elsewhere (back button, address bar) still replaces it.
+ */
+function setControl(control, value) {
+  const typing = control === document.activeElement && control.tagName === 'INPUT';
+  if (typing && (exploreTypingTimer !== null || control.value.trim() === value)) return;
+  if (control.value !== value) control.value = value;
+}
+
+function fillSelect(select, options, value) {
+  buildSelectOptions(select, options, value);
+  select.value = options.some((o) => o.value === value) ? value : options[0]?.value ?? '';
+}
+
+function fillDatalist(id, values) {
+  byId(id).replaceChildren(
+    ...values.map((value) => {
+      const option = element('option');
+      option.value = value;
+      return option;
+    }),
+  );
+}
+
+/** Shows `state` in the form; `categories` and `sessions` fill the menus and suggestions. */
+function writeExploreForm(state, categories, sessions) {
+  const { filters } = state;
+  setControl(exploreInput('q'), filters.text ?? '');
+  const custom = !filters.period && (filters.from || filters.to || exploreCustomPeriod);
+  setControl(exploreInput('period'), filters.period ?? (custom ? 'personalizzato' : ''));
+  byId('explore-from-field').hidden = !custom;
+  byId('explore-to-field').hidden = !custom;
+  setControl(exploreInput('from'), filters.from ?? '');
+  setControl(exploreInput('to'), filters.to ?? '');
+  setControl(exploreInput('device'), filters.device ?? '');
+  setControl(exploreInput('type'), filters.type ?? '');
+  const categoryNames = categories.map((c) => c.name);
+  if (filters.category && !categoryNames.includes(filters.category)) categoryNames.push(filters.category);
+  fillSelect(
+    exploreInput('category'),
+    [{ value: '', label: 'Tutte' }, ...categoryNames.map((name) => ({ value: name, label: name }))],
+    filters.category ?? '',
+  );
+  setControl(exploreInput('site'), filters.site ?? '');
+  setControl(exploreInput('channel'), filters.channel ?? '');
+  setControl(exploreInput('hour-from'), filters.hourFrom == null ? '' : String(filters.hourFrom));
+  setControl(exploreInput('hour-to'), filters.hourTo == null ? '' : String(filters.hourTo));
+  const minutes = filters.minDurationSec == null ? '' : String(Math.round((filters.minDurationSec / 60) * 100) / 100);
+  setControl(exploreInput('min-duration'), minutes);
+  fillSelect(exploreInput('group'), GROUP_BY.map((value) => ({ value, label: GROUP_LABELS[value] })), state.groupBy);
+  fillSelect(exploreInput('sort'), SORT_BY.map((value) => ({ value, label: SORT_LABELS[value] })), state.sortBy);
+  setControl(exploreInput('dir'), state.sortDir);
+  const newCategory = exploreInput('new-category');
+  fillSelect(newCategory, categoryOptionsForSelect(categories), newCategory.value);
+
+  const sites = new Set();
+  const channels = new Set();
+  for (const s of sessions) {
+    if (s.domain) sites.add(s.domain);
+    if (s.yt?.channel) channels.add(s.yt.channel);
+  }
+  const sorted = (set) => [...set].sort((a, b) => a.localeCompare(b, 'it')).slice(0, 300);
+  fillDatalist('explore-site-list', sorted(sites));
+  fillDatalist('explore-channel-list', sorted(channels));
+}
+
+/** The sessions whose `start` lies in [lo, hi), and the categories, read together. */
+function loadExploreData(lo, hi) {
+  return db.transaction('r', db.sessions, db.rules, db.overrides, db.meta, async () => {
+    const [sessions, rules, overrides, storedCategories] = await Promise.all([
+      db.sessions.where('start').between(lo, hi, true, false).toArray(),
+      db.rules.toArray(),
+      db.overrides.toArray(),
+      getMeta(CATEGORIES_META_KEY),
+    ]);
+    return { sessions, categories: resolveCategories(storedCategories, rules, overrides) };
+  });
+}
+
+function exploreTable(sessions, colorMap) {
+  const table = element('table', { className: 'sessions explore-table' });
+  const head = element('tr');
+  for (const label of ['Data', 'Orario', 'Durata', 'Dispositivo', 'Tipo', 'Categoria', 'Titolo', 'Sito / canale']) {
+    head.append(element('th', { text: label }));
+  }
+  table.createTHead().append(head);
+  const body = table.createTBody();
+  for (const session of sessions) {
+    const row = resultRow(session);
+    const tr = element('tr', { className: 'explore-row' });
+    tr.dataset.id = row.id;
+    const category = element('td');
+    const swatch = element('span', { className: 'swatch' });
+    swatch.style.background = resolveCategoryColor(row.category, colorMap);
+    category.append(swatch, row.category);
+    const title = element('td', { className: 'explore-title' });
+    if (row.href) {
+      // A click opens the page in a new tab (spec B5, "clic su un elemento per aprire la pagina").
+      const link = element('a', { text: row.title || row.href, title: row.href });
+      link.href = row.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      title.append(link);
+    } else {
+      title.append(row.title);
+    }
+    if (row.background) title.append(element('span', { className: 'tag', text: 'in sottofondo' }));
+    if (row.estimated) title.append(element('span', { className: 'tag', text: 'stimata' }));
+    tr.append(
+      element('td', { className: 'time', text: row.day }),
+      element('td', { className: 'time', text: row.time }),
+      element('td', { className: 'number', text: formatDuration(row.durationSec) }),
+      element('td', { text: row.device }),
+      element('td', { text: row.type }),
+      category,
+      title,
+      element('td', { text: row.where }),
+    );
+    body.append(tr);
+  }
+  const wrap = element('div', { className: 'table-wrap' });
+  wrap.append(table);
+  return wrap;
+}
+
+function truncationNote(shown, total) {
+  return `Mostrate le prime ${shown} sessioni di ${total}: le esportazioni le contengono tutte.`;
+}
+
+function renderExploreResults(arranged, state, colorMap) {
+  const container = byId('explore-results');
+  const truncated = byId('explore-truncated');
+  byId('explore-empty').hidden = arranged.sessions.length > 0;
+  truncated.hidden = true;
+  if (state.groupBy === 'nessuno') {
+    const shown = arranged.sessions.slice(0, ROWS_SHOWN);
+    container.replaceChildren(...(shown.length > 0 ? [exploreTable(shown, colorMap)] : []));
+    if (shown.length < arranged.sessions.length) {
+      truncated.textContent = truncationNote(shown.length, arranged.sessions.length);
+      truncated.hidden = false;
+    }
+    return;
+  }
+  container.replaceChildren(
+    ...arranged.groups.map((group) => {
+      const details = element('details', { className: 'explore-group' });
+      const openKey = `${state.groupBy}:${group.key}`;
+      details.dataset.key = group.key;
+      const summary = element('summary');
+      summary.append(
+        element('span', { className: 'explore-group-name', text: groupLabel(state.groupBy, group.key) }),
+        element('span', { className: 'explore-group-total', text: formatDuration(group.totalSec) }),
+        element('span', {
+          className: 'muted explore-group-count',
+          text: group.count === 1 ? '1 sessione' : `${group.count} sessioni`,
+        }),
+      );
+      details.append(summary);
+      // The table of a group is drawn when it is opened: a few hundred sites stay light.
+      const fill = () => {
+        if (details.childElementCount > 1) return;
+        const shown = group.sessions.slice(0, ROWS_SHOWN);
+        details.append(exploreTable(shown, colorMap));
+        if (shown.length < group.sessions.length) {
+          details.append(element('p', { className: 'muted section-hint', text: truncationNote(shown.length, group.sessions.length) }));
+        }
+      };
+      details.addEventListener('toggle', () => {
+        if (details.open) {
+          openExploreGroups.add(openKey);
+          fill();
+        } else openExploreGroups.delete(openKey);
+      });
+      if (openExploreGroups.has(openKey)) {
+        details.open = true;
+        fill();
+      }
+      return details;
+    }),
+  );
+}
+
+async function renderExplore() {
+  const state = parseExploreHash(location.hash);
+  const status = byId('explore-status');
+  try {
+    const now = Date.now();
+    const { lo, hi } = loadBounds(state.filters, now);
+    const { sessions, categories } = await loadExploreData(lo, hi);
+    const results = filterSessions(sessions, state.filters, { now });
+    const totals = totalsOf(results);
+    const arranged = arrangeResults(results, state);
+    exploreSnapshot = { state, sessions: arranged.sessions, totals };
+
+    writeExploreForm(state, categories, sessions);
+    const total = byId('explore-total');
+    total.textContent = formatDuration(totals.totalSec);
+    total.dataset.totalSec = String(totals.totalSec);
+    const count = byId('explore-count');
+    count.textContent = String(totals.count);
+    count.dataset.count = String(totals.count);
+    renderExploreResults(arranged, state, buildColorMap(categories));
+    byId('explore-recategorize').disabled = totals.count === 0;
+    status.textContent = updatedStatusText();
+  } catch (error) {
+    status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+const refreshExplore = createRefresher('esplora', renderExplore);
+
+function hideRecategorizeConfirm() {
+  pendingRecategorize = null;
+  byId('explore-confirm').hidden = true;
+}
+
+/** Puts the form's state in the URL (without a new history entry) and redraws. */
+function applyExploreForm() {
+  clearTimeout(exploreTypingTimer);
+  exploreTypingTimer = null;
+  hideRecategorizeConfirm();
+  const hash = `#${exploreHash(readExploreForm())}`;
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+  return refreshExplore();
+}
+
+byId('explore-form').addEventListener('input', (event) => {
+  clearTimeout(exploreTypingTimer);
+  if (event.target.matches('select, input[type="date"]')) {
+    applyExploreForm();
+    return;
+  }
+  exploreTypingTimer = setTimeout(applyExploreForm, EXPLORE_TYPING_DELAY_MS);
+});
+
+byId('explore-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  applyExploreForm();
+});
+
+byId('explore-reset').addEventListener('click', () => {
+  exploreCustomPeriod = false;
+  const state = { ...parseExploreHash(location.hash), filters: defaultFilters() };
+  hideRecategorizeConfirm();
+  history.replaceState(null, '', `#${exploreHash(state)}`);
+  refreshExplore();
+});
+
+/** Hands `text` to the browser as a file named `name`. */
+function downloadText(text, type, name) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = element('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Brings the results up to date with what is typed, then exports them. */
+async function exportResults(kind) {
+  if (exploreTypingTimer !== null) await applyExploreForm();
+  const { state, sessions, totals } = exploreSnapshot;
+  const now = Date.now();
+  if (kind === 'csv') {
+    downloadText(CSV_BOM + sessionsToCsv(sessions), 'text/csv;charset=utf-8', exportFileName('csv', now));
+  } else {
+    downloadText(sessionsToJson(sessions, { state, totals, now }), 'application/json', exportFileName('json', now));
+  }
+  byId('explore-status').textContent = `Esportate ${sessions.length} sessioni in ${kind.toUpperCase()}`;
+}
+
+byId('explore-export-csv').addEventListener('click', () => exportResults('csv'));
+byId('explore-export-json').addEventListener('click', () => exportResults('json'));
+
+byId('explore-recategorize-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (exploreTypingTimer !== null) await applyExploreForm();
+  const category = exploreInput('new-category').value;
+  const { sessions } = exploreSnapshot;
+  if (!category || sessions.length === 0) return;
+  const { overrides, skipped } = bulkCategoryOverrides(sessions, category);
+  if (overrides.length === 0) {
+    byId('explore-status').textContent = 'Nessuna di queste sessioni ha un indirizzo da correggere.';
+    return;
+  }
+  pendingRecategorize = { overrides, skipped, category };
+  const pages = overrides.length === 1 ? '1 pagina' : `${overrides.length} pagine`;
+  byId('explore-confirm-text').textContent =
+    `Assegnare la categoria "${category}" a ${pages} (${sessions.length} sessioni)? ` +
+    'Le correzioni si possono togliere dalla vista Categorie.';
+  byId('explore-confirm').hidden = false;
+});
+
+byId('explore-confirm-no').addEventListener('click', hideRecategorizeConfirm);
+
+byId('explore-confirm-yes').addEventListener('click', async () => {
+  const pending = pendingRecategorize;
+  hideRecategorizeConfirm();
+  if (!pending) return;
+  // One transaction: the service worker hears of it once and reclassifies the past (B4).
+  await db.transaction('rw', db.overrides, () => db.overrides.bulkPut(pending.overrides));
+  schedulePostReclassifyRefresh('esplora', refreshExplore);
+  const pages = pending.overrides.length === 1 ? '1 pagina' : `${pending.overrides.length} pagine`;
+  const skipped = pending.skipped > 0 ? `; ${pending.skipped} sessioni senza indirizzo non modificate` : '';
+  byId('explore-status').textContent = `Categoria "${pending.category}" assegnata a ${pages}${skipped}`;
+});
+
+// ---------------------------------------------------------------------------------------
 // Start-up
 
 window.addEventListener('hashchange', showCurrentView);
@@ -1336,12 +1726,14 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message?.type !== 'data-changed') return;
   if (message.day === localDay(Date.now())) refreshToday();
   if (shownPeriodDays.has(message.day)) refreshPeriod();
+  refreshExplore();
   refreshCategories();
 });
 
 setInterval(() => {
   if (currentView() === 'oggi') refreshToday();
   else if (currentView() === 'settimana') refreshPeriod();
+  else if (currentView() === 'esplora') refreshExplore();
   else if (currentView() === 'categorie') refreshCategories();
 }, SAFETY_REFRESH_MS);
 
