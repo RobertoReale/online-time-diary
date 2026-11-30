@@ -23,6 +23,11 @@
     </nav>
   </header>
 
+  <p class="backup-reminder" id="backup-reminder" role="status" hidden>
+    <span id="backup-reminder-text"></span>
+    <a href="#impostazioni" id="backup-reminder-link">Fai un backup in Impostazioni</a>
+  </p>
+
   <main>
     <section class="view" id="view-oggi" data-view="oggi" aria-labelledby="oggi-title">
       <div class="view-head">
@@ -607,6 +612,18 @@
         </form>
         <p class="muted retention-text" id="retention-text"></p>
         <p class="muted" id="retention-status" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="backup-title">
+        <h3 id="backup-title">Backup</h3>
+        <p class="muted section-hint">Salva tutto il database in un file JSON, da tenere fuori dal browser. Importando un backup, i dati già presenti restano come sono e si aggiungono solo quelli che mancano. Dopo 7 giorni senza backup l'icona mostra "!".</p>
+        <p id="backup-last"></p>
+        <div class="data-row">
+          <button type="button" class="btn btn-primary" id="backup-export">Esporta backup</button>
+          <button type="button" class="btn" id="backup-import">Importa backup…</button>
+          <input type="file" id="backup-file" accept=".json,application/json" hidden>
+        </div>
+        <p class="muted" id="backup-status" role="status"></p>
       </section>
 
       <section class="card" aria-labelledby="delete-title">

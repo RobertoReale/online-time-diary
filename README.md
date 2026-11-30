@@ -6,16 +6,36 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking with YouTube in detail, the dashboard's "Oggi", "Settimana / Mese"
-and "Categorie" views with their YouTube sections, and the toolbar popup. The service
-worker records the
-time spent on the active tab of the focused Chrome window (see "Tab tracker" below) and,
-from the heartbeats of `content/youtube.js`, every YouTube video watched on the PC (see
-"YouTube content script" and "YouTube sessions" below) as sessions in the local database.
-The dashboard shows today's and weekly/monthly data (see "Dashboard" below); the debug
-page lists the raw sessions (see "Debug page" below). The dashboard's other views say "In
-arrivo" until their tasks. Clicking the extension icon opens the popup (`popup/popup.html`),
-which shows today's summary, pause buttons and an "Apri dashboard" button.
+Status: the base version of the spec (milestones M0 to M8) is built. The service worker
+records, as sessions in the local database:
+
+- the time spent on the active tab of the focused Chrome window (see "Tab tracker");
+- every YouTube video watched on the PC, from the heartbeats of `content/youtube.js` (see
+  "YouTube content script" and "YouTube sessions");
+- the phone's Chrome visits, from the synced history (see "Phone visits");
+- the videos watched with the YouTube account on any device, from the YouTube history page
+  (see "YouTube history sync").
+
+Each session is classified into a category (see "Classifier"). Each day gets a summary and
+a journal for an LLM (see "Daily summary" and "Daily journal"). The privacy lists, the
+pause, retention, deletion and backup are in "Impostazioni". Importing past data (the
+spec's A2, milestone M9 of the plan) is not built yet.
+
+## Use
+
+- **The icon** opens the popup (`popup/popup.html`): today's total time, top category and
+  YouTube minutes, the pause buttons and "Apri dashboard". The icon's badge shows "II"
+  during a pause and "!" when a backup is due.
+- **The dashboard** (`dashboard/dashboard.html`) has six views. "Oggi" and "Settimana /
+  Mese" show the numbers and charts. "Esplora" searches and filters every session and
+  exports the results. "Categorie" holds the queue of unclassified sites, the rules and the
+  manual corrections. "Diario" shows the daily journals, copies them for an LLM and exports
+  them. "Impostazioni" holds the phone syncs, privacy, pause, retention, backup and deletion
+  (see "Dashboard").
+- **The debug page** (`dashboard/debug.html`) lists the raw sessions (see "Debug page").
+- **Backups:** export one from "Impostazioni" → "Backup" at least once a week and keep the
+  file outside the browser. Removing the extension or clearing the browser's data deletes
+  the database (see "Backup").
 
 ## Install in developer mode
 
@@ -56,7 +76,8 @@ one of the extension's own files, and `routeFixtures` aborts every URL not in it
 Tests drive the service worker through `serviceWorker.evaluate(...)` and the debug hooks
 in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `summary(day)`,
 `clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`, `ytHistorySync()`,
-`applyRetention()`).
+`journalCatchUp()`, `journalDaily()`, `allJournals()`, `applyRetention()`,
+`backupSettled()`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -81,6 +102,7 @@ background/
                        journal is complete, the days to catch up, the text copied for an LLM
   journal-schedule.js  journal schedule (B6): the 00:05 alarm and the start-up catch-up (adapter)
   retention.js         retention (B7): pure cutoff day for N months; the daily alarm (adapter)
+  backup.js            pure backup (B7): the file's format, reading it back, the merge by key, the 7-day reminder
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
   yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
@@ -91,7 +113,8 @@ dashboard/
   dashboard.html, dashboard.js, dashboard.css
                        dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
                        "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni", "Privacy",
-                       "Pausa", "Conservazione", "Cancellazione dei dati" and the confirmation dialog)
+                       "Pausa", "Conservazione", "Backup", "Cancellazione dei dati" and the confirmation
+                       dialog); the backup reminder line under the navigation bar
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
   settings-model.js    pure: the "Sincronizzazioni" section (last reads, flags and warnings in Italian)
@@ -142,6 +165,7 @@ tests/
                        scheduling helpers, LLM text, single session lines
   journal-schedule.test.js  unit tests for background/journal-schedule.js, on a fake chrome.*
   retention.test.js    unit tests for background/retention.js: cutoff days, the run, the daily alarm
+  backup.test.js       unit tests for background/backup.js: file format, merge by key, reminder and its texts
   journal-model.test.js  unit tests for dashboard/journal-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
@@ -176,6 +200,8 @@ tests/
                            a "solo dominio" site is stored without path and title; the "Privacy" form
     data-deletion.spec.js  deleting one day leaves the other days intact; a range; "Cancella tutto";
                            retention of 1 month removes older sessions and keeps their summaries; "Pausa"
+    backup.spec.js         every table seeded, exported, deleted and imported back deep-equal; a second
+                           import changes nothing; merge by id; the "!" badge and line, "II" first
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -188,8 +214,8 @@ PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
-Later tasks add the rest of the dashboard's "Impostazioni" and the rest of
-`shared/`, following the spec's "Struttura delle cartelle".
+The layout is the spec's "Struttura delle cartelle", with the additions listed in PLAN.md
+section 1 ("Project conventions").
 
 ## Tab tracker
 
@@ -270,6 +296,41 @@ Spec B7, from "Impostazioni":
   YouTube history would record the deleted videos again. "Cancella tutto" empties
   `sessions`, `summaries`, `journals`, `ytSeen` and `ytMeta`; the rules, the manual
   corrections and `meta` (pause, retention, categories, the state of the phone syncs) stay.
+
+## Backup
+
+Spec B7, "Backup". "Impostazioni" → "Backup" has two buttons; the pure part is
+`background/backup.js`.
+
+- **Esporta backup** writes `meta.lastBackupAt` (the time, in ms) and reads every table of
+  the database in one transaction, then downloads
+  `diario-attivita-backup-YYYY-MM-DD.json`:
+  `{ format: 'diario-attivita-backup', formatVersion: 1, exportedAt, schemaVersion, tables }`,
+  where `tables` holds every row of every table by table name, `meta` included (so the file
+  carries the time of its own backup). A later layout raises `formatVersion`; a file with a
+  higher version than the extension knows is refused.
+- **Importa backup…** reads such a file and merges it by primary key: the sessions' `id`,
+  and the key of every other table (`day`, `key`, `videoId`, the rules' `id`). A row
+  whose key is already stored is left as it is, so importing the same file twice adds
+  nothing the second time and recorded data is never overwritten. Everything runs in one
+  transaction. The file's sessions go through the privacy filter first, like every write,
+  so a domain on today's blacklist is not imported. The summaries of the days that got
+  sessions are then computed again from what is stored, and the service worker classifies
+  every session again with the rules now stored (the imported ones carry the categories of
+  the browser they came from). Two `meta` rows are never imported, because they describe the
+  browser the backup was made in: `paused` and the progress of an unfinished
+  reclassification. Tables in the file that the database does not have are ignored, and so
+  are rows without a valid key.
+- Export and import run in the dashboard page, not in the service worker. The page opens the
+  same database, and a whole database can be larger than what a runtime message may carry.
+  Both send `backup-changed` to the service worker, which updates the badge at once. After
+  an import it also sends `data-changed` and starts the reclassification.
+- **Reminder:** 7 days after the last backup (before the first one, 7 days after the oldest
+  recorded session; with nothing recorded there is nothing to save), the icon shows the
+  badge "!". The pause badge "II" takes precedence over it. The tracker checks it whenever
+  it checks the current activity (every tab event and the 30-second alarm), so the badge
+  follows within 30 s. The dashboard shows the reminder line under its navigation bar on
+  every view.
 
 ## YouTube content script
 
@@ -526,9 +587,9 @@ B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazio
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
-"Oggi", "Settimana / Mese", "Esplora", "Categorie" and "Diario" are built, and
-"Impostazioni" has its "Sincronizzazioni", "Privacy", "Pausa", "Conservazione" and
-"Cancellazione dei dati" sections.
+"Impostazioni" has the "Sincronizzazioni", "Privacy", "Pausa", "Conservazione", "Backup"
+and "Cancellazione dei dati" sections. When a backup is due (see "Backup"), a line under
+the navigation bar says so on every view, with a link to "Impostazioni".
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -810,3 +871,13 @@ included. Do not edit them by hand. To refresh one:
   link to the sign-in page: a signed-in history with no video would read as signed out.
   `isSignInPage` follows the page's `LOGGED_IN` and looks for the link only on a page that
   does not state it.
+- **Importing a backup is more than a merge by `id`.** The spec asks only for a merge by
+  `id` with no duplicates. Three more rules keep the invariants of PLAN.md section 2:
+  - the imported sessions go through today's privacy lists (invariant 12);
+  - they are then classified with the rules now stored (invariant 10);
+  - the pause and an unfinished reclassification in the file's `meta` are not imported.
+
+  A stored row always wins over the file's row with the same key (see "Backup").
+- **The backup reminder needs something to count from.** "Ogni 7 giorni senza backup"
+  counts from the last backup. Before the first one, it counts from the oldest recorded
+  session, so a new installation shows no reminder until it has a week of data.

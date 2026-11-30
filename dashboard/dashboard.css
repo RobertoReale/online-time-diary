@@ -107,6 +107,20 @@ main {
   padding: 1.25rem 1.5rem 2.5rem;
 }
 
+/* The backup reminder (spec B7), under the navigation bar on every view. */
+.backup-reminder {
+  /* Lined up with the content of <main>: 1200px wide at most, 1.5rem of padding. */
+  margin: 1rem max(1.5rem, calc((100% - 1200px) / 2 + 1.5rem)) 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid #d29922;
+  background: color-mix(in srgb, #d29922 14%, transparent);
+  border-radius: 4px;
+}
+
+.backup-reminder + main {
+  padding-top: 0.75rem;
+}
+
 .view {
   display: grid;
   gap: 1rem;

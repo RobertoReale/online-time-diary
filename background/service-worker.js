@@ -20,6 +20,7 @@ import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
 import { createJournalScheduler } from './journal-schedule.js';
 import { RETENTION_META_KEY, createRetention } from './retention.js';
+import { LAST_BACKUP_META_KEY, backupReminder } from './backup.js';
 import {
   RECLASSIFY_BATCH_SIZE,
   RECLASSIFY_META_KEY,
@@ -226,6 +227,16 @@ reclassifier.resume().catch((error) => {
   console.error('Diario Attività: impossibile riprendere la riclassificazione.', error);
 });
 
+/**
+ * Whether the backup reminder is due at `at` (spec B7, "Backup"): 7 days after the last
+ * export, or after the oldest recorded session when there has never been one. The tracker
+ * asks at every check of the current activity, so the badge follows within 30 s.
+ */
+async function getBackupDue(at) {
+  const [lastBackupAt, oldest] = await Promise.all([getMeta(LAST_BACKUP_META_KEY), db.sessions.orderBy('start').first()]);
+  return backupReminder({ lastBackupAt, oldestSessionAt: oldest?.start }, at).due;
+}
+
 // The tracker: tabs (spec B1) and YouTube videos (B2). Its listeners are added now, while
 // the script first runs: Chrome only wakes a stopped worker for listeners added
 // synchronously at start-up.
@@ -236,6 +247,7 @@ const tracker = createTracker({
     getSettings: privacySettings,
     getPaused: () => getMeta('paused'),
     clearPaused: () => db.meta.delete('paused'),
+    getBackupDue,
     getYtMeta: (videoId) => db.ytMeta.get(videoId),
     putYtMeta: (record) => db.ytMeta.put(record),
     fillVideoMeta,
@@ -422,6 +434,15 @@ self.diarioDebug = {
     return retention.run();
   },
 
+  /**
+   * Resolves when the reclassification that follows the last import from "Impostazioni" >
+   * "Backup" has finished.
+   */
+  async backupSettled() {
+    await importFollowUp;
+    await reclassifier.settled();
+  },
+
   /** Empties every table of the database. */
   async clearAll() {
     await db.transaction('rw', db.tables, () => Promise.all(db.tables.map((table) => table.clear())));
@@ -437,6 +458,31 @@ const DEBUG_FLUSH_MESSAGE = 'debug-flush';
 const PAUSE_CHANGED_MESSAGE = 'pause-changed';
 const DELETE_DATA_MESSAGE = 'delete-data';
 const RETENTION_CHANGED_MESSAGE = 'retention-changed';
+const BACKUP_CHANGED_MESSAGE = 'backup-changed';
+
+// What follows an import (the reclassification of the merged sessions), for
+// diarioDebug.backupSettled().
+let importFollowUp = Promise.resolve();
+
+/**
+ * After an export (`meta.lastBackupAt` changed) or an import from "Impostazioni" > "Backup"
+ * (spec B7). The badge is brought up to date at once. After an import, `days` are the days
+ * that received sessions: the open pages are told, and every session is classified again
+ * with the rules now stored (PLAN.md invariant 10), since the imported ones carry the
+ * categories of the rules of the browser they were exported from. That runs on after the
+ * answer, in blocks, like any reclassification.
+ */
+async function backupChanged(message) {
+  if (message.imported === true) {
+    importFollowUp = reclassifier.schedule().catch((error) => {
+      console.error('Diario Attività: impossibile riclassificare le sessioni importate.', error);
+    });
+    const days = Array.isArray(message.days) ? message.days.filter((day) => typeof day === 'string') : [];
+    await announce(days.length > 0 ? days : [localDay(Date.now())]);
+  }
+  await tracker.sync();
+  return {};
+}
 
 /** Answers `sendResponse` with `{ ok: true, ...result }` or `{ ok: false, error }`. */
 function answer(promise, sendResponse) {
@@ -469,6 +515,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message?.type === RETENTION_CHANGED_MESSAGE) {
     return answer(retention.run(), sendResponse);
+  }
+  if (message?.type === BACKUP_CHANGED_MESSAGE) {
+    return answer(backupChanged(message), sendResponse);
   }
   if (message?.type === RULES_CHANGED_MESSAGE) {
     reclassifier.schedule().then(

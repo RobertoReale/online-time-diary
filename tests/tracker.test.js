@@ -9,6 +9,7 @@ import {
   CHECKPOINT_PERIOD_MIN,
   IDLE_DETECTION_SEC,
   PAUSE_BADGE,
+  badgeText,
   createTracker,
   readHeartbeat,
   tabActivityData,
@@ -1040,4 +1041,61 @@ test('a blacklisted YouTube opens no video activity; a "solo dominio" YouTube as
   assert.equal(Object.keys(videos(domainOnly)).length, 1, 'the time is still recorded');
   assert.deepEqual(asked, []);
   assert.equal(domainOnly.db.ytMeta.size, 0);
+});
+
+test('badgeText: the pause "II" takes precedence over the backup reminder "!"', () => {
+  assert.equal(badgeText({ paused: true, backupDue: true }), 'II');
+  assert.equal(badgeText({ paused: true, backupDue: false }), 'II');
+  assert.equal(badgeText({ paused: false, backupDue: true }), '!');
+  assert.equal(badgeText({ paused: false, backupDue: false }), '');
+});
+
+test('the badge shows "!" while the backup reminder is due, "II" instead during a pause, and recording goes on', async () => {
+  const env = await setup();
+  const asked = [];
+  let due = true;
+  env.store.getBackupDue = async (when) => {
+    asked.push(when);
+    return due;
+  };
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  assert.equal(env.state.badge, '!');
+  assert.equal(env.current().data.url, SITE_A, 'the reminder does not stop the recording');
+  assert.equal(asked.at(-1), at(10, 0), 'asked with the time of the check');
+
+  env.advance(30);
+  env.db.paused = { until: null };
+  await env.alarm();
+  assert.equal(env.state.badge, 'II');
+  assert.equal(env.current(), null);
+
+  env.advance(30);
+  env.db.paused = undefined;
+  await env.alarm();
+  assert.equal(env.state.badge, '!', 'back to the reminder when the pause ends');
+
+  // A backup was made: the next check takes the badge off.
+  due = false;
+  env.advance(30);
+  await env.alarm();
+  assert.equal(env.state.badge, '');
+  assert.equal(env.current().data.url, SITE_A);
+});
+
+test('a failed check of the last backup shows no reminder and does not stop the recording', async () => {
+  const env = await setup();
+  env.store.getBackupDue = async () => {
+    throw new Error('database closed');
+  };
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args);
+  try {
+    await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  } finally {
+    console.error = original;
+  }
+  assert.equal(env.state.badge ?? '', '');
+  assert.equal(env.current().data.url, SITE_A);
+  assert.equal(logged.length, 1);
 });

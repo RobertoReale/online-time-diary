@@ -318,3 +318,43 @@ normalmente, con l'estensione attiva, per tutto il giorno prima.
    un sito visitato ieri) e cliccare **"Esporta testo per LLM"**: Chrome deve scaricare un
    file `.txt` con le due righe di spiegazione, i filtri usati e le sessioni trovate, una
    per riga.
+
+## M8 — Privacy e rifinitura
+
+Serve a controllare che il backup salvi davvero i dati e che la pausa fermi la
+registrazione. Bastano 10 minuti.
+
+**Fare un backup**
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard: cliccare l'icona dell'estensione nella barra di Chrome, poi
+   **"Apri dashboard"**. Nella barra in alto cliccare **"Impostazioni"** e scendere fino al
+   riquadro **"Backup"**.
+3. Se l'estensione registra da più di 7 giorni e non è mai stato fatto un backup, l'icona
+   mostra un **"!"** e sotto la barra della dashboard c'è una riga gialla che lo ricorda.
+4. Cliccare **"Esporta backup"**. Chrome scarica un file
+   `diario-attivita-backup-<data>.json`. Sotto i pulsanti compare **"Backup esportato:
+   ... sessioni e tutto il resto del database."** e, sopra, **"Ultimo backup:"** con la data
+   e l'ora di adesso.
+5. Il "!" sull'icona (se c'era) sparisce entro qualche secondo, e così la riga gialla.
+6. Spostare il file scaricato in un posto fuori dal browser (per esempio una chiavetta USB
+   o una cartella di cui si fa già una copia). Se si cancellano i dati di Chrome o si
+   rimuove l'estensione, è l'unico modo per riavere la cronologia.
+7. Per controllare che il file si possa rileggere, cliccare **"Importa backup…"** e
+   scegliere lo stesso file. Deve comparire **"Nessun dato nuovo: il contenuto del backup
+   era già tutto presente."**: l'importazione aggiunge solo i dati che mancano, non crea
+   doppioni.
+
+**Provare la pausa**
+
+8. Nel riquadro **"Pausa"** scegliere **"30 minuti"** in "Durata" e cliccare **"Metti in
+   pausa"**. Compare **"In pausa fino alle ..."** con l'ora tra mezz'ora, e l'icona
+   dell'estensione mostra **"II"**.
+9. Aprire in un'altra scheda un sito che non si è visitato oggi e restarci un minuto.
+10. Tornare nella dashboard e cliccare **"Riprendi"**. Compare **"Tracciamento attivo"** e la
+    scritta "II" sparisce dall'icona.
+11. Cliccare **"Oggi"** nella barra in alto: il sito del passo 9 **non** deve comparire tra
+    i siti né nell'elenco delle sessioni.
+12. La pausa si può mettere anche dall'icona: cliccarla, poi **"1 ora"**. L'icona mostra
+    "II". Cliccare **"Riprendi"** nella stessa finestra per togliere la pausa.
