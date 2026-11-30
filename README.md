@@ -55,7 +55,7 @@ The tests never reach the internet: the `context` fixture aborts every request t
 one of the extension's own files, and `routeFixtures` aborts every URL not in its map.
 Tests drive the service worker through `serviceWorker.evaluate(...)` and the debug hooks
 in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `summary(day)`,
-`clearAll()`, `flush()`, `setIdleOverride(state)`).
+`clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -77,6 +77,7 @@ background/
   yt-meta.js           oEmbed lookup (through a passed-in fetchImpl), metadata merge, ytSeen rows
   summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
+  history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
@@ -115,8 +116,9 @@ tests/
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
   explore-model.test.js  unit tests for dashboard/explore-model.js
+  history-sync.test.js  unit tests for background/history-sync.js: selection, estimates, ids, adapter
   helpers/
-    fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
+    fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
     load-content-script.js  runs content/youtube.js in a vm context for node --test
   e2e/
     harness.js             Playwright fixtures with the extension loaded, routeFixtures()
@@ -138,6 +140,7 @@ tests/
     categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours
     explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
+    history-sync.spec.js   the 15-minute alarm exists; real Chromium reports isLocal, local visits give no session
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -224,8 +227,8 @@ next heartbeat does not count it twice.
   gaps of the open activity and of the sessions already stored. That request is one of the
   only two the extension makes (PLAN.md invariant 1); it carries no cookie, and the service
   worker's request function refuses any other URL.
-- Every recorded session of a video adds `<videoId>|<day>` to `ytSeen`, which the phone
-  history sync (B3) will use to avoid counting the same video twice.
+- Every recorded session of a video adds `<videoId>|<day>` to `ytSeen`, which the
+  YouTube-account history sync (B3b) will use to avoid counting the same video twice.
 - A video watched across midnight is split like any session, and its `watchedSec` is shared
   between the two days in proportion to their durations.
 
@@ -245,6 +248,32 @@ notified to the service worker with `{ type: 'rules-changed' }`), the service wo
 reclassifies all sessions in blocks of 500, updating only `category` and `categorySource`,
 then recomputes the summaries of the days touched and announces them. Progress is kept in
 `meta.reclassifyProgress` so an interrupted run resumes when the service worker restarts.
+
+## Phone visits (synced Chrome history)
+
+`background/history-sync.js` reads the visits Chrome sync brings from the phone (spec B3a).
+Every 15 minutes (alarm `history-sync`) the adapter calls `chrome.history.search` from one
+hour before the previous read (`meta.lastHistorySync`; the first read looks back one hour
+from now), then `chrome.history.getVisits` for each page. The pure part keeps the visits
+with `isLocal === false` at or after that start, without `reload`, `auto_subframe`,
+`manual_subframe` and the pages the tracker ignores (`selectRemoteVisits`); sorts them and
+gives each the time to the next visit, at most 5 minutes, and 1 minute to the last one
+(`estimateDurations`); and turns each into a session (`visitToSession`) with
+`id: 'sync-<visitId>'`, `device: 'phone'`, `source: 'chrome_sync'`, `estimated: true`,
+`timePrecision: 'exact'`, the search of a results page and, for `youtube.com/watch`,
+`yt.videoId` (no `watchedSec`). The records go through the tracker's write path:
+classifier, `ytSeen` rows, summaries, `data-changed`. Reading the same visits again
+replaces the same ids, so the one-hour overlap never duplicates a visit and lets a visit
+that was last get its real estimate once the next one arrives. An estimate that would cross
+local midnight ends there.
+
+If Chrome returns visits without `isLocal`, phone and PC visits cannot be told apart: the
+read writes nothing, sets `meta.historySyncUnsupported = true` and keeps
+`meta.lastHistorySync`; a later read that sees visits carrying the field sets the flag back
+to `false` (a read that finds no visit at all leaves it as it is).
+Assumption of the spec: the only synced devices are this PC and the phone, so another
+synced computer's visits would count as the phone's. `diarioDebug.historySync()` runs a
+read at once.
 
 ## Daily summary
 

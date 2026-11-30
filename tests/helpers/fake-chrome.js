@@ -38,7 +38,9 @@ export const WINDOW_ID_NONE = -1;
  * `{ chrome, state }`. `state.windows` is a list of `{ id, focused }`, `state.tabs` a list
  * of `{ id, windowId, active, url, title, audible, mutedInfo }`, `state.idleState` the
  * answer of idle.queryState, `state.badge` the badge text, `state.alarms` a Map by name,
- * `state.session` and `state.local` the two storage areas' contents.
+ * `state.session` and `state.local` the two storage areas' contents, `state.history` a list
+ * of `{ url, title, visits }` (visits are chrome.history VisitItems) and
+ * `state.historyCalls` the queries history.search and history.getVisits received.
  */
 export function createFakeChrome() {
   const state = {
@@ -50,6 +52,8 @@ export function createFakeChrome() {
     alarms: new Map(),
     session: {},
     local: {},
+    history: [],
+    historyCalls: [],
   };
 
   function matches(tab, query) {
@@ -100,6 +104,23 @@ export function createFakeChrome() {
         state.alarms.set(name, { name, ...info });
       },
       onAlarm: fakeEvent(),
+    },
+    history: {
+      // Like Chrome: the pages last visited within [startTime, endTime], newest first.
+      async search(query) {
+        state.historyCalls.push({ search: { ...query } });
+        const last = (entry) => Math.max(...entry.visits.map((visit) => visit.visitTime));
+        return state.history
+          .filter((entry) => entry.visits.length > 0 && last(entry) >= query.startTime && last(entry) <= query.endTime)
+          .sort((a, b) => last(b) - last(a))
+          .slice(0, query.maxResults)
+          .map((entry) => ({ url: entry.url, title: entry.title, lastVisitTime: last(entry) }));
+      },
+      async getVisits({ url }) {
+        state.historyCalls.push({ getVisits: url });
+        const entry = state.history.find((e) => e.url === url);
+        return entry ? entry.visits.map((visit) => ({ ...visit })) : [];
+      },
     },
     runtime: {
       onStartup: fakeEvent(),
