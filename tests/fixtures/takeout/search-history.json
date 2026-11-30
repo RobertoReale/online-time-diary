@@ -1,0 +1,22 @@
+[{
+  "header": "YouTube",
+  "title": "Searched for invented teapot repair",
+  "titleUrl": "https://www.youtube.com/results?search_query=invented+teapot+repair",
+  "time": "2026-11-29T20:59:00.000Z",
+  "products": ["YouTube"],
+  "activityControls": ["YouTube search history"]
+},{
+  "header": "YouTube",
+  "title": "Searched for made up song",
+  "titleUrl": "https://www.youtube.com/results?search_query=made%20up%20song",
+  "time": "2026-11-28T09:29:10.000Z",
+  "products": ["YouTube"],
+  "activityControls": ["YouTube search history"]
+},{
+  "header": "YouTube",
+  "title": "Searched for caffè & tè",
+  "titleUrl": "https://www.youtube.com/results?search_query=caff%C3%A8+%26+t%C3%A8",
+  "time": "2026-11-27T12:00:00.000Z",
+  "products": ["YouTube"],
+  "activityControls": ["YouTube search history"]
+}]

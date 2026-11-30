@@ -1,0 +1,34 @@
+{
+    "Browser History": [
+        {
+            "favicon_url": "https://site-a.test/favicon.ico",
+            "page_transition": "LINK",
+            "title": "Invented Page A",
+            "url": "https://site-a.test/page?utm_source=newsletter#top",
+            "client_id": "fakeClientId0001==",
+            "time_usec": 1764450903123456
+        },
+        {
+            "page_transition": "TYPED",
+            "title": "New Tab",
+            "url": "chrome://newtab/",
+            "client_id": "fakeClientId0001==",
+            "time_usec": 1764450800000000
+        },
+        {
+            "favicon_url": "https://site-b.test/favicon.ico",
+            "page_transition": "LINK",
+            "title": "Invented Page B",
+            "url": "https://site-b.test/",
+            "client_id": "fakeClientId0002==",
+            "time_usec": 1764370000000000
+        },
+        {
+            "page_transition": "LINK",
+            "title": "Invented Extension Page",
+            "url": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html",
+            "client_id": "fakeClientId0001==",
+            "time_usec": 1764360000000000
+        }
+    ]
+}

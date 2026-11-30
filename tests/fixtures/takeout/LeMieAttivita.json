@@ -1,0 +1,36 @@
+[{
+  "header": "Ricerca",
+  "title": "Hai cercato invented weather word",
+  "titleUrl": "https://www.google.com/search?q=invented+weather+word",
+  "time": "2026-11-29T08:00:00.000Z",
+  "products": ["Ricerca"],
+  "activityControls": ["Attività web e app"]
+},{
+  "header": "Ricerca",
+  "title": "Hai visitato Example Domain",
+  "titleUrl": "https://www.google.com/url?q=https://example.com/&usg=AOvVawFAKE",
+  "time": "2026-11-29T08:00:20.000Z",
+  "products": ["Ricerca"],
+  "activityControls": ["Attività web e app"]
+},{
+  "header": "Ricerca",
+  "title": "Hai cercato made up recipe",
+  "titleUrl": "https://www.google.it/search?q=made%20up%20recipe",
+  "time": "2026-11-28T19:45:00.000Z",
+  "products": ["Ricerca"],
+  "activityControls": ["Attività web e app"]
+},{
+  "header": "Ricerca",
+  "title": "Hai visualizzato Luogo inventato",
+  "titleUrl": "https://maps.google.com/maps?q=invented+place",
+  "time": "2026-11-28T19:46:00.000Z",
+  "products": ["Ricerca", "Maps"],
+  "activityControls": ["Attività web e app"]
+},{
+  "header": "Ricerca",
+  "title": "Hai cercato teapot images",
+  "titleUrl": "https://www.google.co.uk/search?q=teapot+images&tbm=isch",
+  "time": "2026-11-27T10:00:00.000Z",
+  "products": ["Ricerca", "Ricerca immagini"],
+  "activityControls": ["Attività web e app"]
+}]

@@ -20,7 +20,8 @@ Each session is classified into a category (see "Classifier"). Each day gets a s
 a journal for an LLM (see "Daily summary" and "Daily journal"). The privacy lists, the
 pause, retention, deletion and backup are in "Impostazioni". Of the past data (the spec's
 A2, milestone M9 of the plan), this PC's Chrome history from before the installation is
-imported (see "History backfill"); the Google Takeout import is not built yet.
+imported (see "History backfill"); of the Google Takeout import, only the file parsers exist
+(see "Takeout parsers").
 
 ## Use
 
@@ -138,6 +139,7 @@ shared/
   categories.js        the categories of spec B4, their fixed colours and default classification rules
   explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
   privacy.js           pure privacy settings and applyPrivacy, the filter every session is written through
+  takeout.js           pure Google Takeout parsers (M9.2): a file's kind from its content, its events
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
@@ -169,6 +171,8 @@ tests/
   journal-schedule.test.js  unit tests for background/journal-schedule.js, on a fake chrome.*
   retention.test.js    unit tests for background/retention.js: cutoff days, the run, the daily alarm
   backup.test.js       unit tests for background/backup.js: file format, merge by key, reminder and its texts
+  takeout-parse.test.js  unit tests for shared/takeout.js: detection of the English and Italian fixtures,
+                       ads and removed videos, title verbs, decoded queries, local days, 50,000 records
   backfill.test.js     unit tests for background/backfill.js: planning (cut-off, devices, ids, transitions,
                        estimates, YouTube fields), the adapter's progress, batches, install run and resume
   journal-model.test.js  unit tests for dashboard/journal-model.js
@@ -216,7 +220,8 @@ tests/
                        journal-expected.md is the journal of journal.test.js's fixed day (kept LF
                        by .gitattributes, since the test compares it character for character);
                        private/ (git-ignored, never committed) holds the owner's real data, such as
-                       the saved history page feed-history-real.html
+                       the saved history page feed-history-real.html; takeout/ holds invented Takeout
+                       files, an English and an Italian variant of each kind
 docs/spec-it.md        specification (Italian)
 PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
@@ -472,6 +477,29 @@ on demand through `diarioDebug.runBackfill()`, which resolves to the final progr
 `added`, the sessions it wrote. Runs never overlap. A run the worker's stop interrupts
 (`reading` or `writing`) starts again when the worker starts: the history is read again and
 what is already stored is skipped.
+
+## Takeout parsers
+
+`shared/takeout.js` reads the files of a Google Takeout export (spec A2, PLAN.md task M9.2).
+It is pure: it takes a file's text or parsed JSON and returns events; nothing is written yet.
+Takeout translates folder names, file names and titles into the account's language, so
+nothing depends on them: `detectTakeoutFile(text)` decides by content alone. HTML text is
+`html`; an object with a `Browser History` array is `chrome-history`; an array of activity
+records (`header`, `time`, `titleUrl`) is `yt-watch`, `yt-search` or `google-search` when
+more than half of the records that have a `titleUrl` link to a YouTube video, a YouTube
+search (`/results?search_query=`) or a Google search (`google.<tld>/search?q=`); anything
+else is `unknown`.
+
+| Parser | Events |
+|---|---|
+| `parseYtWatch(records)` | `{ kind: 'yt-watch', time, videoId, title, channel, channelUrl, music }`; ads (a `details[].name` containing "Google Ads") and removed videos (no `titleUrl`) skipped; a leading "Watched " or "Hai guardato " removed from the title; `music` when `header` is "YouTube Music" |
+| `parseYtSearch(records)` | `{ kind: 'search', engine: 'youtube', query, time }`, the query from `search_query` |
+| `parseGoogleSearch(records)` | `{ kind: 'search', engine: 'google', query, time }`, the query from `q`; visited results and other products skipped |
+| `parseChromeHistory(json)` | `{ kind: 'page', time, url, title }`, `time` from `time_usec` (microseconds), `url` normalized; ignored pages skipped |
+
+Queries always come from the link, never from the title. Every event has a `sourceKey`,
+the same in every export of the same record: `yt-watch|<time ms>|<videoId>`,
+`search|<time ms>|<engine>:<query>` or `page|<time ms>|<normalized url>`.
 
 ## YouTube history page parser
 
