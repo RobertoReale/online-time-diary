@@ -317,7 +317,7 @@ test('the YouTube section of "Oggi" splits minutes and Shorts by device and list
   expect(errors).toEqual([]);
 });
 
-test('the navigation bar has the six views; those not built yet say "In arrivo"', async ({
+test('the navigation bar has the six views; the one not built yet says "In arrivo"', async ({
   context,
   extensionId,
 }) => {
@@ -370,14 +370,20 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   await expect(page.locator('#explore-count')).toHaveText('0');
   await expect(page.locator('#explore-empty')).toBeVisible();
 
-  for (const name of ['Diario', 'Impostazioni']) {
-    await links.filter({ hasText: name }).click();
-    const view = page.locator('main > .view:visible');
-    await expect(view).toHaveCount(1);
-    await expect(view.locator('h2')).toHaveText(name);
-    await expect(view.locator('.coming')).toHaveText('In arrivo');
-    await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText(name);
-  }
+  await links.filter({ hasText: 'Impostazioni' }).click();
+  const settingsView = page.locator('main > .view:visible');
+  await expect(settingsView).toHaveCount(1);
+  await expect(settingsView.locator('h2')).toHaveText('Impostazioni');
+  await expect(settingsView.locator('.coming')).toHaveCount(0);
+  await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Impostazioni');
+  await expect(page.locator('.sync-source')).toHaveCount(2);
+
+  await links.filter({ hasText: 'Diario' }).click();
+  const journalView = page.locator('main > .view:visible');
+  await expect(journalView).toHaveCount(1);
+  await expect(journalView.locator('h2')).toHaveText('Diario');
+  await expect(journalView.locator('.coming')).toHaveText('In arrivo');
+  await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Diario');
   await links.filter({ hasText: 'Oggi' }).click();
   await expect(page.locator('#view-oggi')).toBeVisible();
   expect(new URL(page.url()).hash).toBe('#oggi');

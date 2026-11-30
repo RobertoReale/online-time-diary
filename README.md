@@ -84,8 +84,11 @@ content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
-                       dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora" and "Categorie"
+                       dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
+                       "Categorie" and "Impostazioni" (its "Sincronizzazioni" section)
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
+  estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
+  settings-model.js    pure: the "Sincronizzazioni" section (last reads, flags and warnings in Italian)
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
@@ -118,6 +121,8 @@ tests/
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
   explore-model.test.js  unit tests for dashboard/explore-model.js
+  estimates-model.test.js  unit tests for dashboard/estimates-model.js and the timeline's estimated flag
+  settings-model.test.js  unit tests for dashboard/settings-model.js
   history-sync.test.js  unit tests for background/history-sync.js: selection, estimates, ids, adapter
   yt-history-parser.test.js  unit tests for the parser in background/yt-history-sync.js, on the synthetic page
   yt-history-sync.test.js    unit tests for deduplication, estimates and the adapter of background/yt-history-sync.js
@@ -145,6 +150,8 @@ tests/
     explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
     history-sync.spec.js   the 15-minute alarm exists; real Chromium reports isLocal, local visits give no session
+    estimates.spec.js      estimates hatched in "Oggi" and "Settimana / Mese"; "includi stime" off takes
+                           exactly their time out; "Impostazioni" → "Sincronizzazioni"
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser
@@ -377,7 +384,8 @@ B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazio
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
-"Oggi", "Settimana / Mese", "Esplora" and "Categorie" are built; the others say "In arrivo".
+"Oggi", "Settimana / Mese", "Esplora" and "Categorie" are built, "Impostazioni" has its
+"Sincronizzazioni" section, and "Diario" says "In arrivo".
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -423,6 +431,33 @@ shows:
 - the period's YouTube block: minutes watched, background minutes, change vs the previous
   period, top channels, and playback minutes by hour compared against the previous period.
 
+**Estimates.** Sessions with `estimated: true` (today the phone's synced visits and its
+YouTube videos, sections below) are measured by guess, so "Oggi" and "Settimana / Mese"
+keep them apart (pure `dashboard/estimates-model.js`, spec B3b):
+
+- they are drawn hatched: their timeline blocks, and their share of the bars by category
+  and of the stacked daily bars, stacked after the measured time of the same category.
+  Under "Tempo totale" of "Oggi", "di cui stimati …" says how much of it is estimated;
+- the switch "includi stime" (on by default) is one setting for both views, remembered in
+  the page's `localStorage`. Off, every number, chart and list of the two views comes from
+  the measured sessions only: each day's summary is recomputed with `computeDaySummary`
+  without its estimates (a day with none keeps its stored summary), and nothing is stored.
+  How much time the estimates add is the summary with them minus the summary without, so
+  an estimate overlapping measured time of the same device is counted only for the part it
+  adds. "Settimana / Mese" now reads the sessions of every elapsed day of the two periods
+  it compares, to tell the estimates apart.
+
+"Impostazioni" (pure `dashboard/settings-model.js`) has, for now, the "Sincronizzazioni"
+section. For each source of phone data, the synced Chrome visits (`meta.lastHistorySync`)
+and the YouTube history (`meta.ytHistoryLastRead`, `meta.lastYtHistoryVideoAt`), it shows
+when it was last read and, in plain Italian, the outcome of the last YouTube read (how it
+was read, videos found and newly recorded, or why each way found none). Two flags become
+warnings: `meta.historySyncUnsupported` (this Chrome does not say which visits are remote,
+so the visit sync is off) and `meta.ytHistoryNoVideosWarning` (no video for 24 hours). Below
+them, the spec's assumption (B3a, "Presupposto"): other computers synced to the same Google
+account would count as "telefono". The section reads `meta` when the view opens and every
+30 s.
+
 "Categorie" (pure `dashboard/categories-model.js`) lists unclassified domains and YouTube
 channels sorted by total time ("Da classificare"): clicking any category saves an override
 in `overrides` and triggers background reclassification across stored sessions and daily
@@ -460,8 +495,9 @@ The page redraws when the service worker sends `{ type: 'data-changed', day }` f
 shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
 system setting (`prefers-color-scheme`), the charts included. What the views show is
 computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
-`dashboard/period-model.js`, `dashboard/categories-model.js` and
-`dashboard/explore-model.js`, all tested in node. Each
+`dashboard/period-model.js`, `dashboard/categories-model.js`,
+`dashboard/explore-model.js`, `dashboard/estimates-model.js` and
+`dashboard/settings-model.js`, all tested in node. Each
 category has one fixed colour, defaulting to `shared/categories.js` (with any custom
 colours/categories stored in `meta.categories`), the same in every dashboard view and in
 both schemes.

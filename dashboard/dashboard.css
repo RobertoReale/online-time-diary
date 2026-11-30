@@ -903,3 +903,76 @@ table.explore-table a:hover {
 .explore-group .table-wrap {
   margin-bottom: 0.6rem;
 }
+
+/* Estimates (spec B3b): hatched where measured time is solid, and the "includi stime" switch */
+
+.block.estimated {
+  background-image: repeating-linear-gradient(135deg, var(--card) 0 2px, transparent 2px 6px);
+  opacity: 0.85;
+}
+
+.hatch-swatch {
+  display: inline-block;
+  width: 1.4em;
+  height: 0.8em;
+  vertical-align: -0.05em;
+  border-radius: 2px;
+  background-color: var(--muted);
+  background-image: repeating-linear-gradient(135deg, var(--card) 0 2px, transparent 2px 6px);
+}
+
+.estimates-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.stat-note {
+  font-size: 0.8rem;
+}
+
+/* "Impostazioni" view: "Sincronizzazioni" */
+
+.sync-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.8rem;
+}
+
+.sync-source {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+}
+
+.sync-source-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.8rem;
+}
+
+.sync-source h4 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.sync-source p {
+  margin: 0.4rem 0 0;
+}
+
+.sync-warning {
+  padding: 0.45rem 0.6rem;
+  border-left: 3px solid #d29922;
+  background: color-mix(in srgb, #d29922 14%, transparent);
+  border-radius: 4px;
+}
+
+.sync-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}

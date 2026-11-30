@@ -78,6 +78,7 @@ function sessionLabel(s) {
   const what = s.title || s.domain || 'senza titolo';
   const parts = [`${formatClock(s.start)}–${formatClock(s.end)}`, what, s.category || DEFAULT_CATEGORY];
   if (s.mode === BACKGROUND_MODE) parts.push('in sottofondo');
+  if (s.estimated === true) parts.push('stimata');
   return parts.join(' · ');
 }
 
@@ -85,7 +86,8 @@ function sessionLabel(s) {
  * The blocks of the 24-hour timeline: one per session of `day`, on the lane of its device
  * ('pc' or 'phone'; a session of an unknown device has no lane), placed as a percentage of
  * the day and coloured by category. A video in the background is flagged, so it can be
- * drawn apart from the page in front that it overlaps (PLAN.md invariant 11).
+ * drawn apart from the page in front that it overlaps (PLAN.md invariant 11); so is an
+ * estimated session, drawn hatched (spec B3b).
  */
 export function timelineBlocks(day, sessions, colorMap) {
   const bounds = dayBounds(day);
@@ -104,6 +106,7 @@ export function timelineBlocks(day, sessions, colorMap) {
         category,
         color: resolveCategoryColor(category, colorMap),
         background: s.mode === BACKGROUND_MODE,
+        estimated: s.estimated === true,
         label: sessionLabel(s),
       };
     });

@@ -1,5 +1,5 @@
 // Dashboard (spec B5): the navigation between the six views, "Oggi", "Settimana / Mese",
-// "Esplora" and "Categorie". It reads the database directly (extension pages share its origin with
+// "Esplora", "Categorie" and the first part of "Impostazioni". It reads the database directly (extension pages share its origin with
 // the service worker), draws what the pure models compute, and redraws when the service
 // worker announces `{ type: 'data-changed', day }`, or every 30 s as a safety net.
 // Nothing leaves the browser.
@@ -15,7 +15,6 @@ import {
   todayStats,
   timelineBlocks,
   hourTicks,
-  categoryBars,
   topVideos,
   sessionRows,
   dayBounds,
@@ -29,6 +28,15 @@ import {
   youtubeSearches,
 } from './youtube-model.js';
 import {
+  withoutEstimates,
+  exactDaySummary,
+  daySummaries,
+  estimatedTotal,
+  splitCategoryBars,
+  splitCategoryStack,
+} from './estimates-model.js';
+import { SYNC_META_KEYS, OTHER_COMPUTERS_NOTE, syncSources } from './settings-model.js';
+import {
   parsePeriod,
   periodQuery,
   previousPeriod,
@@ -40,7 +48,6 @@ import {
   elapsedDays,
   periodTotals,
   periodChannels,
-  categoryStack,
   weekdayHourMap,
   youtubeHours,
   formatChange,
@@ -124,6 +131,7 @@ function showCurrentView() {
   else if (view === 'settimana') refreshPeriod();
   else if (view === 'esplora') refreshExplore();
   else if (view === 'categorie') refreshCategories();
+  else if (view === 'impostazioni') refreshSettings();
 }
 
 function renderDevicesValue(node, pcSec, phoneSec) {
@@ -140,6 +148,72 @@ function renderDevicesValue(node, pcSec, phoneSec) {
 function updatedStatusText() {
   const now = Date.now();
   return `Aggiornato alle ${formatClock(now)}:${String(new Date(now).getSeconds()).padStart(2, '0')}`;
+}
+
+// ---------------------------------------------------------------------------------------
+// "includi stime" (spec B3b): one setting for "Oggi" and "Settimana / Mese", on by default.
+// With it off, estimated sessions are left out of every number of the two views.
+
+const INCLUDE_ESTIMATES_STORAGE_KEY = 'diario.includeEstimates';
+
+/** The saved choice; on unless it was switched off (a page without storage keeps the default). */
+function readIncludeEstimates() {
+  try {
+    return localStorage.getItem(INCLUDE_ESTIMATES_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+let includeEstimates = readIncludeEstimates();
+
+function showIncludeEstimates() {
+  for (const box of document.querySelectorAll('.include-estimates')) box.checked = includeEstimates;
+  document.body.dataset.includeEstimates = String(includeEstimates);
+}
+
+for (const box of document.querySelectorAll('.include-estimates')) {
+  box.addEventListener('change', () => {
+    includeEstimates = box.checked;
+    try {
+      localStorage.setItem(INCLUDE_ESTIMATES_STORAGE_KEY, String(includeEstimates));
+    } catch {
+      // Not saved: the choice holds until the page is closed.
+    }
+    showIncludeEstimates();
+    if (currentView() === 'oggi') refreshToday();
+    else if (currentView() === 'settimana') refreshPeriod();
+  });
+}
+showIncludeEstimates();
+
+/**
+ * A diagonal hatch in `color`, for Chart.js bars of estimated time (spec B3b, "barre
+ * tratteggiate"); one pattern per colour, kept.
+ */
+const hatchPatterns = new Map();
+function hatchPattern(color) {
+  if (hatchPatterns.has(color)) return hatchPatterns.get(color);
+  const size = 8;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.3;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (const offset of [-size, 0, size]) {
+    ctx.moveTo(offset, size);
+    ctx.lineTo(offset + size, 0);
+  }
+  ctx.stroke();
+  const pattern = ctx.createPattern(canvas, 'repeat');
+  hatchPatterns.set(color, pattern);
+  return pattern;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -164,11 +238,15 @@ function loadDay(day) {
   });
 }
 
-function renderStats(summary) {
+function renderStats(summary, estimatedSec) {
   const stats = todayStats(summary);
   const total = byId('stat-total');
   total.textContent = stats.total.text;
   total.dataset.sec = String(stats.total.sec);
+  const estimated = byId('stat-estimated');
+  estimated.hidden = !(estimatedSec > 0);
+  estimated.textContent = estimatedSec > 0 ? `di cui stimati ${formatDuration(estimatedSec)}` : '';
+  estimated.dataset.sec = String(estimatedSec);
   const devices = byId('stat-devices');
   renderDevicesValue(devices, stats.devices.pcSec, stats.devices.phoneSec);
   const youtube = byId('stat-youtube');
@@ -194,10 +272,12 @@ function renderTimeline(day, sessions, colorMap) {
       .filter((block) => block.lane === track.dataset.lane)
       .sort((a, b) => Number(a.background) - Number(b.background));
     const drawn = lane.map((block) => {
-      const node = element('div', { className: block.background ? 'block background' : 'block', title: block.label });
+      const node = element('div', { className: 'block', title: block.label });
+      node.classList.toggle('background', block.background);
+      node.classList.toggle('estimated', block.estimated);
       node.style.left = `${block.leftPct}%`;
       node.style.width = `${block.widthPct}%`;
-      node.style.background = block.color;
+      node.style.backgroundColor = block.color;
       node.dataset.id = block.id;
       node.dataset.category = block.category;
       return node;
@@ -233,9 +313,13 @@ function applyChartTheme(chart) {
   }
 }
 
-/** The bars by category, with Chart.js (vendored, global `Chart`); minutes on the axis. */
-function renderCategoryChart(summary, colorMap) {
-  chartBars = categoryBars(summary, colorMap);
+/**
+ * The bars by category, with Chart.js (vendored, global `Chart`); minutes on the axis.
+ * Each bar is measured time (solid, dataset 0) followed by estimated time (hatched,
+ * dataset 1); `exact` is the day's summary without estimates.
+ */
+function renderCategoryChart(summary, exact, colorMap) {
+  chartBars = splitCategoryBars(summary, exact, colorMap);
   const box = byId('category-chart-box');
   box.hidden = chartBars.length === 0;
   byId('category-empty').hidden = chartBars.length > 0;
@@ -243,18 +327,29 @@ function renderCategoryChart(summary, colorMap) {
   box.style.height = `${chartBars.length * 32 + 48}px`;
 
   const labels = chartBars.map((bar) => bar.category);
-  const minutes = chartBars.map((bar) => Math.round((bar.sec / 60) * 10) / 10);
+  const toMinutes = (sec) => Math.round((sec / 60) * 10) / 10;
+  const exactMinutes = chartBars.map((bar) => toMinutes(bar.exactSec));
+  const estimatedMinutes = chartBars.map((bar) => toMinutes(bar.estimatedSec));
   const colors = chartBars.map((bar) => bar.color);
+  const hatches = colors.map(hatchPattern);
   if (categoryChart) {
     categoryChart.data.labels = labels;
-    categoryChart.data.datasets[0].data = minutes;
+    categoryChart.data.datasets[0].data = exactMinutes;
     categoryChart.data.datasets[0].backgroundColor = colors;
+    categoryChart.data.datasets[1].data = estimatedMinutes;
+    categoryChart.data.datasets[1].backgroundColor = hatches;
     categoryChart.update();
     return;
   }
   categoryChart = new Chart(byId('category-chart'), {
     type: 'bar',
-    data: { labels, datasets: [{ data: minutes, backgroundColor: colors, borderRadius: 3, maxBarThickness: 22 }] },
+    data: {
+      labels,
+      datasets: [
+        { label: 'misurato', data: exactMinutes, backgroundColor: colors, maxBarThickness: 22 },
+        { label: 'stimato', data: estimatedMinutes, backgroundColor: hatches, maxBarThickness: 22 },
+      ],
+    },
     options: {
       indexAxis: 'y',
       responsive: true,
@@ -262,11 +357,22 @@ function renderCategoryChart(summary, colorMap) {
       animation: false,
       plugins: {
         legend: { display: false },
-        tooltip: { callbacks: { label: (item) => formatDuration(chartBars[item.dataIndex]?.sec) } },
+        tooltip: {
+          callbacks: {
+            label: (item) => {
+              const bar = chartBars[item.dataIndex];
+              if (!bar) return '';
+              if (bar.estimatedSec === 0) return formatDuration(bar.sec);
+              return item.datasetIndex === 0
+                ? `misurato: ${formatDuration(bar.exactSec)}`
+                : `stimato: ${formatDuration(bar.estimatedSec)}`;
+            },
+          },
+        },
       },
       scales: {
-        x: { beginAtZero: true, title: { display: true, text: 'minuti' }, ticks: {}, grid: {} },
-        y: { ticks: {}, grid: { display: false } },
+        x: { stacked: true, beginAtZero: true, title: { display: true, text: 'minuti' }, ticks: {}, grid: {} },
+        y: { stacked: true, ticks: {}, grid: { display: false } },
       },
     },
   });
@@ -480,16 +586,19 @@ async function renderToday() {
   const day = localDay(Date.now());
   const status = byId('today-status');
   try {
-    const { sessions, summary, colorMap } = await loadDay(day);
+    const { sessions: allSessions, summary: fullSummary, colorMap } = await loadDay(day);
+    const exact = exactDaySummary(day, allSessions, fullSummary);
+    const sessions = includeEstimates ? allSessions : withoutEstimates(allSessions);
+    const summary = includeEstimates ? fullSummary : exact;
     byId('today-date').textContent = new Date(dayBounds(day).start).toLocaleDateString('it-IT', {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
       year: 'numeric',
     });
-    renderStats(summary);
+    renderStats(summary, includeEstimates ? estimatedTotal(fullSummary, exact) : 0);
     renderTimeline(day, sessions, colorMap);
-    renderCategoryChart(summary, colorMap);
+    renderCategoryChart(summary, exact, colorMap);
     renderRankings(day, summary, sessions);
     renderYoutube(day, sessions);
     renderSessionList(day, sessions, colorMap);
@@ -535,6 +644,8 @@ const refreshToday = createRefresher('oggi', renderToday);
 let shownPeriodDays = new Set();
 let periodCategoryChart = null;
 let periodStackData = { labels: [], datasets: [] };
+/** The seconds behind each dataset of the stacked chart, for its tooltips. */
+let periodStackSeconds = [];
 let periodYtHourChart = null;
 let periodYtCurrentHours = [];
 let periodYtPrevHours = [];
@@ -550,7 +661,8 @@ function navigatePeriod(period) {
 /**
  * Loads the stored summaries of `period` and `previous` up to `today`, computes any missing
  * ones from their sessions, stores missing past summaries (`day < today`), and returns the
- * sessions needed for the period's YouTube hourly chart.
+ * sessions of those days: the YouTube hourly chart needs them, and the estimates are told
+ * apart from them (a stored summary counts estimates and measured time together).
  */
 function loadPeriod(period, previous, today) {
   const compared = comparedDays(period, previous, today);
@@ -564,9 +676,8 @@ function loadPeriod(period, previous, today) {
       });
     }
     const missing = missingSummaryDays(allElapsed, summaries, today);
-    const sessionDays = [...new Set([...missing, ...compared.current, ...compared.previous])];
     const [sessions, storedCategories, rules, overrides] = await Promise.all([
-      sessionDays.length > 0 ? db.sessions.where('day').anyOf(sessionDays).toArray() : [],
+      allElapsed.length > 0 ? db.sessions.where('day').anyOf(allElapsed).toArray() : [],
       getMeta(CATEGORIES_META_KEY),
       db.rules.toArray(),
       db.overrides.toArray(),
@@ -610,19 +721,37 @@ function renderPeriodStats(totals) {
   bg.dataset.minutes = String(bgMinutes);
 }
 
-function renderPeriodCategoryChart(period, summaries, colorMap) {
-  periodStackData = categoryStack(period.days, summaries, colorMap);
+/**
+ * The stacked bars per day and category. Measured time comes first, one solid dataset per
+ * category; the estimated time of a category, when it has any, is a hatched dataset
+ * stacked on top (`estimated: true`, left out of the legend). `exact` maps a day to its
+ * summary without estimates.
+ */
+function renderPeriodCategoryChart(period, summaries, exact, colorMap) {
+  periodStackData = splitCategoryStack(period.days, summaries, exact, colorMap);
   const empty = periodStackData.datasets.length === 0;
   byId('period-category-chart-box').hidden = empty;
   byId('period-category-empty').hidden = !empty;
   if (empty) return;
 
-  const datasets = periodStackData.datasets.map((ds) => ({
+  const toMinutes = (values) => values.map((s) => Math.round((s / 60) * 10) / 10);
+  const solid = periodStackData.datasets.map((ds) => ({
     label: ds.category,
-    data: ds.sec.map((s) => Math.round((s / 60) * 10) / 10),
+    data: toMinutes(ds.exactSec),
     backgroundColor: ds.color,
-    borderRadius: 2,
+    seconds: ds.exactSec,
   }));
+  const hatched = periodStackData.datasets
+    .filter((ds) => ds.estimatedSec.some((sec) => sec > 0))
+    .map((ds) => ({
+      label: `${ds.category} (stima)`,
+      estimated: true,
+      data: toMinutes(ds.estimatedSec),
+      backgroundColor: hatchPattern(ds.color),
+      seconds: ds.estimatedSec,
+    }));
+  const datasets = [...solid, ...hatched];
+  periodStackSeconds = datasets.map((ds) => ds.seconds);
   if (periodCategoryChart) {
     periodCategoryChart.data.labels = periodStackData.labels;
     periodCategoryChart.data.datasets = datasets;
@@ -637,11 +766,15 @@ function renderPeriodCategoryChart(period, summaries, colorMap) {
       maintainAspectRatio: false,
       animation: false,
       plugins: {
-        legend: { display: true, position: 'bottom', labels: {} },
+        legend: {
+          display: true,
+          position: 'bottom',
+          labels: { filter: (legendItem, data) => !data.datasets[legendItem.datasetIndex]?.estimated },
+        },
         tooltip: {
           callbacks: {
             label: (item) =>
-              `${item.dataset.label}: ${formatDuration(periodStackData.datasets[item.datasetIndex]?.sec[item.dataIndex])}`,
+              `${item.dataset.label}: ${formatDuration(periodStackSeconds[item.datasetIndex]?.[item.dataIndex])}`,
           },
         },
       },
@@ -809,13 +942,18 @@ async function renderPeriod() {
   renderPeriodControls(period, today);
   const status = byId('period-status');
   try {
-    const { summaries, sessions, compared, colorMap } = await loadPeriod(period, previous, today);
+    const loaded = await loadPeriod(period, previous, today);
+    const { compared, colorMap } = loaded;
+    const { full, exact } = daySummaries([...loaded.summaries.keys()], loaded.summaries, loaded.sessions);
+    // With "includi stime" off, every number of the view comes from measured sessions only.
+    const summaries = includeEstimates ? full : exact;
+    const sessions = includeEstimates ? loaded.sessions : withoutEstimates(loaded.sessions);
     const periodTotalsAll = periodTotals(elapsedDays(period.days, today), summaries);
     const currentComparedTotals = periodTotals(compared.current, summaries);
     const previousComparedTotals = periodTotals(compared.previous, summaries);
 
     renderPeriodStats(periodTotalsAll);
-    renderPeriodCategoryChart(period, summaries, colorMap);
+    renderPeriodCategoryChart(period, summaries, exact, colorMap);
     renderPeriodComparison(period, compared, currentComparedTotals, previousComparedTotals);
     renderHeatmap(period, summaries);
     renderPeriodYoutube(
@@ -1717,6 +1855,48 @@ byId('explore-confirm-yes').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------------------
+// "Impostazioni" (spec B5): for now the "Sincronizzazioni" section, the state of the two
+// sources of phone data (B3a, B3b) as their sync modules store it in `meta`.
+
+function loadSyncMeta() {
+  return db.transaction('r', db.meta, async () => {
+    const values = await Promise.all(SYNC_META_KEYS.map((key) => getMeta(key)));
+    return Object.fromEntries(SYNC_META_KEYS.map((key, i) => [key, values[i]]));
+  });
+}
+
+function renderSyncSource(source) {
+  const card = element('article', { className: 'sync-source' });
+  card.dataset.source = source.key;
+  const head = element('div', { className: 'sync-source-head' });
+  head.append(element('h4', { text: source.name }), element('span', { className: 'muted', text: `letta ${source.schedule}` }));
+  const last = element('p', { className: 'sync-last' });
+  last.append('Ultima lettura: ', element('strong', { className: 'sync-last-value', text: source.lastRead }));
+  card.append(head, last);
+  for (const line of source.details) card.append(element('p', { className: 'sync-detail muted', text: line }));
+  for (const line of source.warnings) {
+    const warning = element('p', { className: 'sync-warning', text: line });
+    warning.setAttribute('role', 'alert');
+    card.append(warning);
+  }
+  return card;
+}
+
+async function renderSettings() {
+  const status = byId('settings-status');
+  try {
+    const meta = await loadSyncMeta();
+    byId('sync-sources').replaceChildren(...syncSources(meta, Date.now()).map(renderSyncSource));
+    byId('sync-note').textContent = OTHER_COMPUTERS_NOTE;
+    status.textContent = updatedStatusText();
+  } catch (error) {
+    status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+const refreshSettings = createRefresher('impostazioni', renderSettings);
+
+// ---------------------------------------------------------------------------------------
 // Start-up
 
 window.addEventListener('hashchange', showCurrentView);
@@ -1728,6 +1908,7 @@ chrome.runtime.onMessage.addListener((message) => {
   if (shownPeriodDays.has(message.day)) refreshPeriod();
   refreshExplore();
   refreshCategories();
+  refreshSettings();
 });
 
 setInterval(() => {
@@ -1735,6 +1916,7 @@ setInterval(() => {
   else if (currentView() === 'settimana') refreshPeriod();
   else if (currentView() === 'esplora') refreshExplore();
   else if (currentView() === 'categorie') refreshCategories();
+  else if (currentView() === 'impostazioni') refreshSettings();
 }, SAFETY_REFRESH_MS);
 
 // The charts' text, grid and accent follow the light or dark scheme; the page itself does
