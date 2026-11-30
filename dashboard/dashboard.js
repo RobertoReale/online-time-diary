@@ -1,5 +1,5 @@
 // Dashboard (spec B5): the navigation between the six views, "Oggi", "Settimana / Mese",
-// "Esplora", "Categorie", "Diario" and the first part of "Impostazioni". It reads the database directly (extension pages share its origin with
+// "Esplora", "Categorie", "Diario" and "Impostazioni". It reads the database directly (extension pages share its origin with
 // the service worker), draws what the pure models compute, and redraws when the service
 // worker announces `{ type: 'data-changed', day }`, or every 30 s as a safety net.
 // Nothing leaves the browser.
@@ -42,8 +42,21 @@ import {
   privacyFormValues,
   readPrivacyForm,
   syncSources,
+  PAUSE_CHOICES,
+  pauseUntilForChoice,
+  RETENTION_OPTIONS,
+  retentionFormValue,
+  readRetentionForm,
+  retentionText,
+  retentionConfirmText,
+  retentionDoneText,
+  readDeletion,
+  deletionConfirmText,
+  deletionDoneText,
 } from './settings-model.js';
 import { PRIVACY_SETTINGS_KEY } from '../shared/privacy.js';
+import { RETENTION_META_KEY } from '../background/retention.js';
+import { activePause, pauseStatusText } from '../popup/popup-model.js';
 import {
   parsePeriod,
   periodQuery,
@@ -154,6 +167,7 @@ function showCurrentView() {
   else if (view === 'impostazioni') {
     refreshSettings();
     loadPrivacyForm();
+    loadDataSettings();
   }
 }
 
@@ -1882,8 +1896,8 @@ byId('explore-confirm-yes').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------------------
-// "Impostazioni" (spec B5): for now the "Sincronizzazioni" section, the state of the two
-// sources of phone data (B3a, B3b) as their sync modules store it in `meta`.
+// "Impostazioni" (spec B5): the "Sincronizzazioni" section, the state of the two sources of
+// phone data (B3a, B3b) as their sync modules store it in `meta`; then the B7 sections.
 
 function loadSyncMeta() {
   return db.transaction('r', db.meta, async () => {
@@ -1912,9 +1926,10 @@ function renderSyncSource(source) {
 async function renderSettings() {
   const status = byId('settings-status');
   try {
-    const meta = await loadSyncMeta();
+    const [meta, paused] = await Promise.all([loadSyncMeta(), getMeta('paused')]);
     byId('sync-sources').replaceChildren(...syncSources(meta, Date.now()).map(renderSyncSource));
     byId('sync-note').textContent = OTHER_COMPUTERS_NOTE;
+    renderPauseState(paused);
     status.textContent = updatedStatusText();
   } catch (error) {
     status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
@@ -1967,6 +1982,139 @@ byId('privacy-form').addEventListener('submit', async (event) => {
     status.textContent = `Impossibile salvare: ${error?.message ?? error}`;
   }
 });
+
+// "Pausa", "Conservazione" and "Cancellazione dei dati" (spec B7). The pause is the same
+// `meta.paused` the popup sets; retention and deletion run in the service worker, which
+// also recomputes the summaries and tells the other pages. Every deletion, the retention
+// included, is confirmed first in the dialog.
+
+const confirmDialog = byId('confirm-dialog');
+
+/** Shows `text` in the confirmation dialog; resolves to true only for "Conferma". */
+function confirmAction(text) {
+  byId('confirm-dialog-text').textContent = text;
+  confirmDialog.returnValue = '';
+  return new Promise((resolve) => {
+    // Esc closes it too, with an empty returnValue: that is a "no".
+    confirmDialog.addEventListener('close', () => resolve(confirmDialog.returnValue === 'confirm'), { once: true });
+    confirmDialog.showModal();
+  });
+}
+
+/** Asks the service worker for `message`; resolves to its answer, rejects on `{ ok: false }`. */
+async function askServiceWorker(message) {
+  const answer = await chrome.runtime.sendMessage(message);
+  if (!answer?.ok) throw new Error(answer?.error ?? 'nessuna risposta dal service worker');
+  return answer;
+}
+
+function renderPauseState(paused, now = Date.now()) {
+  const state = byId('pause-state');
+  const active = activePause(paused, now);
+  state.textContent = pauseStatusText(paused, now);
+  state.dataset.paused = String(active !== null);
+  byId('pause-resume-settings').disabled = active === null;
+}
+
+async function setPause(paused) {
+  const buttons = [byId('pause-start'), byId('pause-resume-settings')];
+  for (const button of buttons) button.disabled = true;
+  try {
+    if (paused) await setMeta('paused', paused);
+    else await db.meta.delete('paused');
+    // The service worker updates the badge and closes or opens the current activity now.
+    await chrome.runtime.sendMessage({ type: 'pause-changed' }).catch(() => {});
+  } catch (error) {
+    byId('pause-state').textContent = `Impossibile cambiare la pausa: ${error?.message ?? error}`;
+    return;
+  } finally {
+    byId('pause-start').disabled = false;
+  }
+  renderPauseState(await getMeta('paused'));
+}
+
+byId('pause-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  setPause({ until: pauseUntilForChoice(byId('pause-duration').value, Date.now()) });
+});
+
+byId('pause-resume-settings').addEventListener('click', () => setPause(null));
+
+/** Fills the pause and retention controls; called when the view opens, like the privacy form. */
+async function loadDataSettings() {
+  fillSelect(byId('pause-duration'), PAUSE_CHOICES, byId('pause-duration').value || '1h');
+  try {
+    const months = await getMeta(RETENTION_META_KEY);
+    fillSelect(byId('retention-months'), RETENTION_OPTIONS, retentionFormValue(months));
+    byId('retention-text').textContent = retentionText(months, Date.now());
+    byId('retention-status').textContent = '';
+  } catch (error) {
+    byId('retention-status').textContent = `Impossibile leggere le impostazioni: ${error?.message ?? error}`;
+  }
+}
+
+byId('retention-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = byId('retention-status');
+  const months = readRetentionForm(byId('retention-months').value);
+  const question = retentionConfirmText(months, Date.now());
+  if (question !== null && !(await confirmAction(question))) {
+    status.textContent = 'Nessuna modifica.';
+    return;
+  }
+  try {
+    await setMeta(RETENTION_META_KEY, months);
+    const { removed } = await askServiceWorker({ type: 'retention-changed' });
+    byId('retention-text').textContent = retentionText(months, Date.now());
+    status.textContent = retentionDoneText(months, removed);
+  } catch (error) {
+    status.textContent = `Impossibile salvare: ${error?.message ?? error}`;
+  }
+  refreshAfterDeletion();
+});
+
+/** Redraws the view on screen (each refresher does nothing for a hidden view). */
+function refreshAfterDeletion() {
+  refreshToday();
+  refreshPeriod();
+  refreshExplore();
+  refreshCategories();
+  refreshJournal();
+  refreshSettings();
+}
+
+async function runDeletion(kind, fields) {
+  const status = byId('delete-status');
+  const request = readDeletion(kind, fields);
+  if (request.error) {
+    status.textContent = request.error;
+    return;
+  }
+  if (!(await confirmAction(deletionConfirmText(request)))) {
+    status.textContent = 'Nessun dato cancellato.';
+    return;
+  }
+  status.textContent = 'Cancellazione in corso…';
+  try {
+    const { sessions } = await askServiceWorker({ type: 'delete-data', ...request });
+    status.textContent = deletionDoneText(request, sessions);
+  } catch (error) {
+    status.textContent = `Impossibile cancellare: ${error?.message ?? error}`;
+  }
+  refreshAfterDeletion();
+}
+
+byId('delete-day-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  runDeletion('day', { day: byId('delete-day').value });
+});
+
+byId('delete-range-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  runDeletion('range', { from: byId('delete-from').value, to: byId('delete-to').value });
+});
+
+byId('delete-all-btn').addEventListener('click', () => runDeletion('all', {}));
 
 // ---------------------------------------------------------------------------------------
 // "Diario" (spec B5, row "Diario"; B6, "Quando" and "Esportazione")

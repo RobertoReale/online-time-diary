@@ -16,6 +16,9 @@ import {
   normalizePrivacySettings,
   parseDomainList,
 } from '../shared/privacy.js';
+import { RETENTION_CHOICES, normalizeRetentionMonths, retentionCutoffDay } from '../background/retention.js';
+import { isDay, orderedRange } from './journal-model.js';
+import { nextLocalMidnight } from '../shared/utils.js';
 
 /** The `meta` keys the section reads. */
 export const SYNC_META_KEYS = Object.freeze([
@@ -182,4 +185,127 @@ export function readPrivacyForm(fields) {
       minSessionSec: sec,
     },
   };
+}
+
+// --- "Pausa" (spec B7): the same `meta.paused` (`{ until }`, null for no end) the popup
+// sets and the tracker reads.
+
+const MINUTE_MS = 60 * 1000;
+
+/** The pause lengths offered, as `{ value, label }`. */
+export const PAUSE_CHOICES = Object.freeze([
+  { value: '30m', label: '30 minuti' },
+  { value: '1h', label: '1 ora' },
+  { value: '2h', label: '2 ore' },
+  { value: '4h', label: '4 ore' },
+  { value: 'tomorrow', label: 'Fino a domani' },
+  { value: 'manual', label: 'Finché non la riprendo' },
+]);
+
+const PAUSE_MINUTES = Object.freeze({ '30m': 30, '1h': 60, '2h': 120, '4h': 240 });
+
+/**
+ * The `meta.paused.until` of a pause chosen at `now`: a time in ms, or null for a pause
+ * without an end ("Finché non la riprendo"). Throws on an unknown choice.
+ */
+export function pauseUntilForChoice(choice, now) {
+  if (Object.hasOwn(PAUSE_MINUTES, choice)) return now + PAUSE_MINUTES[choice] * MINUTE_MS;
+  if (choice === 'tomorrow') return nextLocalMidnight(now);
+  if (choice === 'manual') return null;
+  throw new TypeError(`unknown pause choice: ${choice}`);
+}
+
+// --- "Conservazione" (spec B7): sessions kept for N months, or always.
+
+/** The retention choices, as `{ value, label }`: "Sempre" first, then the months. */
+export const RETENTION_OPTIONS = Object.freeze([
+  { value: 'sempre', label: 'Sempre' },
+  ...RETENTION_CHOICES.map((months) => ({ value: String(months), label: months === 1 ? '1 mese' : `${months} mesi` })),
+]);
+
+/** The select's value for the stored setting: 'sempre' or the months as text. */
+export function retentionFormValue(months) {
+  const value = normalizeRetentionMonths(months);
+  return value === null ? 'sempre' : String(value);
+}
+
+/** The setting to store for the select's value: a number of months, or null for "Sempre". */
+export function readRetentionForm(value) {
+  return normalizeRetentionMonths(value);
+}
+
+/** `YYYY-MM-DD` as the dashboard writes a date: "30/10/2026". */
+export function formatDay(day) {
+  const [year, month, date] = day.split('-').map(Number);
+  return `${date}/${month}/${year}`;
+}
+
+/** What the retention setting means at `now`, in one plain line. */
+export function retentionText(months, now) {
+  const cutoff = retentionCutoffDay(months, now);
+  if (cutoff === null) return 'Le sessioni vengono conservate per sempre.';
+  return `Vengono conservate le sessioni dal ${formatDay(cutoff)} in poi; i riepiloghi e i diari restano tutti.`;
+}
+
+/**
+ * The question asked before a retention of `months` is saved, or null when nothing is
+ * deleted ("Sempre").
+ */
+export function retentionConfirmText(months, now) {
+  const cutoff = retentionCutoffDay(months, now);
+  if (cutoff === null) return null;
+  return (
+    `Le sessioni dei giorni prima del ${formatDay(cutoff)} verranno cancellate adesso, e da domani ogni giorno quelle ` +
+    'più vecchie del periodo scelto. I riepiloghi e i diari restano. Continuare?'
+  );
+}
+
+/** The line shown once a retention of `months` is saved and applied, `removed` sessions gone. */
+export function retentionDoneText(months, removed) {
+  if (normalizeRetentionMonths(months) === null) return 'Impostazioni salvate.';
+  if (removed === 0) return 'Impostazioni salvate. Nessuna sessione da cancellare.';
+  return `Impostazioni salvate. ${removed === 1 ? 'Cancellata 1 sessione più vecchia' : `Cancellate ${removed} sessioni più vecchie`}.`;
+}
+
+// --- "Cancellazione" (spec B7): a day, a range, everything; each confirmed first.
+
+/**
+ * The deletion asked by the form, `{ from, to }` (`to` included) or `{ all: true }`, or
+ * `{ error }` in plain Italian. `kind` is 'day' (field `day`), 'range' (`from`, `to`, in
+ * either order) or 'all'.
+ */
+export function readDeletion(kind, fields) {
+  if (kind === 'all') return { all: true };
+  if (kind === 'day') {
+    const day = fields?.day;
+    return isDay(day) ? { from: day, to: day } : { error: 'Scegli il giorno da cancellare.' };
+  }
+  if (kind === 'range') {
+    const { from, to } = fields ?? {};
+    if (!isDay(from) || !isDay(to)) return { error: "Scegli l'inizio e la fine dell'intervallo da cancellare." };
+    return orderedRange(from, to);
+  }
+  throw new TypeError(`unknown deletion kind: ${kind}`);
+}
+
+/** The question the confirmation dialog asks for `request` (a result of readDeletion). */
+export function deletionConfirmText(request) {
+  const never = "L'operazione non si può annullare.";
+  if (request.all) {
+    return (
+      'Cancellare tutti i dati registrati? Sessioni, riepiloghi, diari e titoli dei video verranno eliminati; ' +
+      `regole, categorie e impostazioni restano. ${never}`
+    );
+  }
+  const what =
+    request.from === request.to ? `del ${formatDay(request.from)}` : `dal ${formatDay(request.from)} al ${formatDay(request.to)}`;
+  return `Cancellare le sessioni e i diari ${what}? I riepiloghi di quei giorni verranno ricalcolati. ${never}`;
+}
+
+/** The line shown once `request` is done; `sessions` is how many sessions were deleted. */
+export function deletionDoneText(request, sessions) {
+  const count = sessions === 1 ? '1 sessione' : `${sessions} sessioni`;
+  if (request.all) return `Tutti i dati registrati sono stati cancellati (${count}).`;
+  if (sessions === 0) return 'Nessuna sessione in quei giorni.';
+  return sessions === 1 ? 'Cancellata 1 sessione.' : `Cancellate ${count}.`;
 }

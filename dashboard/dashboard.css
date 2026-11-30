@@ -1047,3 +1047,62 @@ table.explore-table a:hover {
   align-items: center;
   gap: 0.8rem;
 }
+
+/* "Impostazioni" > "Pausa", "Conservazione", "Cancellazione dei dati" (spec B7) */
+
+.data-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.8rem;
+  margin: 0 0 0.8rem;
+}
+
+.pause-state {
+  margin: 0 0 0.8rem;
+  font-weight: 600;
+}
+
+.pause-state[data-paused='true'] {
+  color: #b5651d;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pause-state[data-paused='true'] {
+    color: #f0a35e;
+  }
+}
+
+.retention-text {
+  margin: 0 0 0.4rem;
+  font-size: 0.85rem;
+}
+
+.confirm-dialog {
+  max-width: 32rem;
+  padding: 1.1rem 1.3rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+}
+
+.confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.confirm-dialog h3 {
+  margin: 0 0 0.6rem;
+  font-size: 1rem;
+}
+
+.confirm-dialog p {
+  margin: 0 0 1rem;
+  line-height: 1.45;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+}

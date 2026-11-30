@@ -62,6 +62,65 @@ export function storeJournal(day, builtAt) {
   });
 }
 
+// Deletion (spec B7, "Cancellazione" and "Conservazione"). Summaries are derived from the
+// sessions (PLAN.md invariant 10), so the summary of every day whose sessions are deleted
+// is computed again from what is left: an empty summary, as "Settimana / Mese" stores for a
+// day without data.
+
+/**
+ * Deletes everything recorded on the days from `fromDay` to `toDay` (`YYYY-MM-DD`, both
+ * included): their sessions and their journals, then computes their summaries again with
+ * `computeSummary(day, sessions)`. The ytSeen rows stay: they hold only a video id and a
+ * day, and without them the next read of the YouTube history would record the deleted
+ * videos again. Resolves to `{ days, sessions }`: the days whose summary was computed
+ * again (the ones that had sessions or a summary), oldest first, and how many sessions
+ * were deleted.
+ */
+export function deleteDays(fromDay, toDay, computeSummary) {
+  return db.transaction('rw', db.sessions, db.summaries, db.journals, async () => {
+    const inRange = (table) => table.where('day').between(fromDay, toDay, true, true);
+    const [sessionDays, summaryDays] = await Promise.all([
+      inRange(db.sessions).uniqueKeys(),
+      inRange(db.summaries).primaryKeys(),
+    ]);
+    const sessions = await inRange(db.sessions).delete();
+    await inRange(db.journals).delete();
+    const days = [...new Set([...sessionDays, ...summaryDays])].sort();
+    for (const day of days) {
+      const left = await db.sessions.where('day').equals(day).toArray();
+      await db.summaries.put(computeSummary(day, left));
+    }
+    return { days, sessions };
+  });
+}
+
+/** The tables "Cancella tutto" empties: every recorded datum; settings and rules stay. */
+export const RECORDED_DATA_TABLES = Object.freeze(['sessions', 'summaries', 'journals', 'ytSeen', 'ytMeta']);
+
+/**
+ * Deletes every recorded datum: sessions, summaries, journals, the ytSeen rows and the
+ * cache of video titles. The classification rules, the manual corrections and `meta`
+ * (pause, retention, categories, the state of the phone syncs) stay. Resolves to the number
+ * of sessions deleted.
+ */
+export function deleteEverything() {
+  const tables = RECORDED_DATA_TABLES.map((name) => db.table(name));
+  return db.transaction('rw', tables, async () => {
+    const sessions = await db.sessions.count();
+    await Promise.all(tables.map((table) => table.clear()));
+    return sessions;
+  });
+}
+
+/**
+ * Retention: deletes the sessions of the days before `day` (`YYYY-MM-DD`) and nothing
+ * else. Their summaries and journals are kept, so the past days keep their totals.
+ * Resolves to the number of sessions deleted.
+ */
+export function deleteSessionsBefore(day) {
+  return db.sessions.where('day').below(day).delete();
+}
+
 /** Message sent to the service worker when `rules` or `overrides` change from a page. */
 export const RULES_CHANGED_MESSAGE = 'rules-changed';
 
