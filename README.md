@@ -126,6 +126,7 @@ tests/
   history-sync.test.js  unit tests for background/history-sync.js: selection, estimates, ids, adapter
   yt-history-parser.test.js  unit tests for the parser in background/yt-history-sync.js, on the synthetic page
   yt-history-sync.test.js    unit tests for deduplication, estimates and the adapter of background/yt-history-sync.js
+  yt-history-real.test.js    the parser on the owner's saved history page; skipped when that file is absent
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -154,7 +155,9 @@ tests/
                            exactly their time out; "Impostazioni" → "Sincronizzazioni"
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
-                       feed-history-synthetic.html is a hand-built history page for the parser
+                       feed-history-synthetic.html is a hand-built history page for the parser;
+                       private/ (git-ignored, never committed) holds the owner's real data, such as
+                       the saved history page feed-history-real.html
 docs/spec-it.md        specification (Italian)
 PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
@@ -313,6 +316,16 @@ a weekday name (the last such day before today, one to seven days back), "27 nov
 "Nov 27" (abbreviated or full month, optional year). A date without a year is never after
 today, so "27 dic" read on 3 January is December of the year before.
 
+The parser has been checked on a real history page, saved by the owner with Chrome
+(Ctrl+S, "Pagina web, solo HTML") to `tests/fixtures/private/feed-history-real.html`,
+which is git-ignored and never committed. `tests/yt-history-real.test.js` reads it when it
+is there and is skipped otherwise: at least one video, every video with an 11-character id,
+a non-empty title and a day not after today, days never increasing in document order, and
+the signed-in page not taken for a sign-in prompt. It reads the headers at the time YouTube
+made the page (`TIME_CREATED_MS` in the page's ytcfg, else the file's modification time):
+headers are relative, and a weekday name read days later points to another week. What the
+real page showed is listed under "Differences from the spec".
+
 ## YouTube history sync
 
 Every 20 minutes (alarm `yt-history-sync`) the adapter of `background/yt-history-sync.js`
@@ -324,7 +337,9 @@ content script of an open YouTube tab (discarded tabs skipped; a tab whose scrip
 answer is passed over for the next), which requests the same URL from the page's origin and
 answers `{ ok, status, url, html }`. These two are the only `/feed/history` requests.
 `readHistoryPage` parses the HTML and says why there is no video: `signed-out` (the
-response came from, or links to, Google's sign-in), `no-initial-data`, `no-videos`; the
+response came from Google's sign-in, or the page's ytcfg says `"LOGGED_IN":false`; a page
+that does not say counts as signed out when it links to Google's sign-in),
+`no-initial-data`, `no-videos`; the
 adapter adds `http-<status>`, `request-failed`, `no-youtube-tab`, `no-content-script`.
 
 The pure `decideNewSessions(videos, { pcVideoDays, ytSeen, readAt })` skips a video when
@@ -602,3 +617,32 @@ included. Do not edit them by hand. To refresh one:
   copy, `runtime.onStartup` and `onInstalled` find it and close it at its last-seen time
   (spec, "Come nasce una sessione", point 4). The session area stays the one the tracker
   reads while Chrome runs.
+- **The real history page (checked at task M6.5) is in the account's language, not
+  necessarily Italian.** The owner's page was English (`<html lang="en">`): its section
+  headers were "Today", "Yesterday" and weekday names, in `itemSectionHeaderRenderer.title`
+  as `runs` or `simpleText`, where the spec's examples are "Oggi", "Ieri", "27 nov";
+  `headerToDay` reads both languages. Each `itemSectionRenderer` puts its `header` after its
+  `contents`. The first page held 200 entries, all within the last week (no header with a
+  date appeared), and ends with a `continuationItemRenderer`; the rest of the history loads
+  on scroll and is not read.
+- **On the real page a video is a `lockupViewModel`, its channel and length are in separate
+  places, and Shorts come in two shapes.** A lockup (`contentType`
+  `LOCKUP_CONTENT_TYPE_VIDEO`) has its id in `contentId` and its title in
+  `metadata.lockupMetadataViewModel.title.content`; its metadata has one row, whose first
+  part is the channel (with a "Verified" icon when there is one) and whose second is the
+  view count (a number after a play icon, without the word "views"). Some rows hold only the
+  channel. The length is only in the thumbnail badge (`thumbnailBadgeViewModel.text`). A
+  video by two channels has an `avatarStackViewModel` instead of one avatar, and its row reads
+  first channel, "and" + second channel, view count: the parser keeps the first channel.
+  Shorts are a `reelShelfRenderer` of `shortsLockupViewModel` items (title in
+  `overlayMetadata.primaryText`, id in the `reelWatchEndpoint` of `onTap`, no channel, no
+  length) and also plain `videoRenderer` items whose endpoint is a `reelWatchEndpoint` to
+  `/shorts/` (with channel and length); both count as Shorts (30 seconds). No
+  `reelItemRenderer` appeared. A video watched on several days appears once in each day's
+  section, never twice in one. The parser needed no change for any of this.
+- **Every YouTube page carries Google's sign-in address, signed in or not.** The page's
+  configuration (ytcfg) holds `SIGNIN_URL` (`accounts.google.com/ServiceLogin...`) next to
+  `"LOGGED_IN":true`, so the spec's "c'è la richiesta di accesso" (B3b, mode 1) cannot be a
+  link to the sign-in page: a signed-in history with no video would read as signed out.
+  `isSignInPage` follows the page's `LOGGED_IN` and looks for the link only on a page that
+  does not state it.

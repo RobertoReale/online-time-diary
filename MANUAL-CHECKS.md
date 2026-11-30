@@ -231,3 +231,53 @@ Conviene farla dopo almeno una settimana di uso dell'estensione.
    **"Rimuovi"** se serve.
 9. Se un video o un sito non si trova, o un'esportazione non parte, annotare cosa si
    cercava, i filtri usati e mandarlo a chi sviluppa l'estensione.
+
+## M6 — Telefono
+
+Serve a controllare che i video guardati nell'app YouTube del telefono e i siti visitati
+con Chrome sul telefono arrivino nella dashboard come "telefono". Sul telefono non si
+installa nulla: i dati arrivano tramite l'account Google, quindi prima servono tre
+condizioni.
+
+**Prima di iniziare, controllare che:**
+
+- **lo stesso account Google** sia usato in Chrome sul PC, in Chrome sul telefono e
+  nell'app YouTube del telefono, e che su YouTube, nel Chrome del PC, si sia entrati con
+  quell'account;
+- **la sincronizzazione della cronologia di Chrome sia attiva** sia sul PC sia sul
+  telefono (in Chrome: "Impostazioni" → "Tu e Google", oppure il proprio nome in alto →
+  la parte sulla sincronizzazione: la voce "Cronologia" deve essere attiva; i nomi
+  esatti cambiano un po' tra una versione di Chrome e l'altra);
+- **la cronologia di YouTube non sia in pausa** (sul PC aprire
+  `https://www.youtube.com/feed/history`: se in alto o a destra c'è scritto che la
+  cronologia delle visualizzazioni è in pausa, riattivarla da lì).
+
+**La prova:**
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Lasciare Chrome aperto sul PC (basta che sia aperto, anche in un'altra scheda).
+3. Sul telefono, nell'**app YouTube**, guardare **2 video** per almeno un minuto ciascuno.
+   Scegliere video che oggi non si sono guardati sul PC: un video già visto sul PC nello
+   stesso giorno viene contato una volta sola, come "PC". Annotare l'ora.
+4. Sul telefono, con **Chrome**, visitare **2 siti** (per esempio una pagina di Wikipedia e
+   un sito di notizie), restando qualche secondo su ciascuno. Annotare l'ora.
+5. Aspettare **20 minuti**, con il PC acceso e Chrome aperto.
+6. Aprire la dashboard (dall'icona dell'estensione nella barra di Chrome, cliccare **"Apri
+   dashboard"**) e nella barra in alto cliccare **"Oggi"**:
+   - nella timeline, nella riga **"Telefono"**, devono comparire dei blocchi tratteggiati
+     (il tratteggio vuol dire "tempo stimato");
+   - nella tabella **"Sessioni di oggi"** devono esserci i 2 video e i 2 siti, con
+     **"Telefono"** nella colonna **"Dispositivo"**. L'ora dei video è quella della
+     lettura (precisione di circa 20 minuti) e la loro durata è stimata;
+   - togliere la spunta a **"includi stime"**: i blocchi tratteggiati e il loro tempo
+     spariscono dai totali; rimetterla.
+7. Nella barra in alto cliccare **"Impostazioni"** e guardare **"Sincronizzazioni"**: le
+   due voci, **"Navigazione di Chrome sul telefono"** e **"Video guardati nell'app
+   YouTube"**, devono avere un'ultima lettura recente e nessun avviso.
+8. Se dopo 20 minuti non compare nulla:
+   - aspettare altri 20 minuti (la sincronizzazione di Chrome a volte arriva in ritardo);
+   - ricontrollare le tre condizioni qui sopra;
+   - annotare cosa dice **"Sincronizzazioni"** (data dell'ultima lettura, esito, eventuali
+     avvisi) e mandarlo a chi sviluppa l'estensione, senza titoli dei video né indirizzi
+     dei siti.

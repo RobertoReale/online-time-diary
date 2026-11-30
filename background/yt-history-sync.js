@@ -451,10 +451,22 @@ export function decideNewSessions(videos, { pcVideoDays = [], ytSeen = [], readA
   return records;
 }
 
-/** True when the response is Google's sign-in page, or links to it in place of a history. */
+/** The sign-in state a YouTube page states in its configuration (ytcfg): `"LOGGED_IN":true` or `false`. */
+const LOGGED_IN = /"LOGGED_IN"\s*:\s*(true|false)\b/;
+
+/**
+ * True when the response is Google's sign-in page, or a page served to a signed-out user.
+ * A YouTube page says which in its configuration (`"LOGGED_IN"`), and that decides: every
+ * YouTube page, the history of a signed-in user included, also carries the sign-in address
+ * (`SIGNIN_URL`, `accounts.google.com/ServiceLogin...`), so a link to it decides only for a
+ * page that does not say.
+ */
 export function isSignInPage(html, url) {
   if (typeof url === 'string' && url.startsWith('https://accounts.google.com/')) return true;
-  return typeof html === 'string' && html.includes('accounts.google.com/ServiceLogin');
+  if (typeof html !== 'string') return false;
+  const stated = LOGGED_IN.exec(html);
+  if (stated) return stated[1] === 'false';
+  return html.includes('accounts.google.com/ServiceLogin');
 }
 
 /**
