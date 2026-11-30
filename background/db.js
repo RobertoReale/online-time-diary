@@ -46,3 +46,67 @@ export async function getMeta(key) {
 export function setMeta(key, value) {
   return db.meta.put({ key, value });
 }
+
+/** Message sent to the service worker when `rules` or `overrides` change from a page. */
+export const RULES_CHANGED_MESSAGE = 'rules-changed';
+
+const notifiedTransactions = new WeakSet();
+let classificationChangeListener = null;
+
+function notifyClassificationChanged() {
+  if (classificationChangeListener) {
+    classificationChangeListener();
+    return;
+  }
+  if (typeof chrome !== 'undefined' && chrome?.runtime?.sendMessage) {
+    chrome.runtime.sendMessage({ type: RULES_CHANGED_MESSAGE }).catch(() => {});
+  }
+}
+
+function watchClassificationTable(table) {
+  const scheduleForTx = (tx) => {
+    if (!tx || notifiedTransactions.has(tx)) return;
+    notifiedTransactions.add(tx);
+    tx.on('complete', notifyClassificationChanged);
+  };
+  table.hook('creating', (_pk, _obj, tx) => {
+    scheduleForTx(tx);
+  });
+  table.hook('updating', (_mods, _pk, _obj, tx) => {
+    scheduleForTx(tx);
+  });
+  table.hook('deleting', (_pk, _obj, tx) => {
+    scheduleForTx(tx);
+  });
+}
+
+watchClassificationTable(db.rules);
+watchClassificationTable(db.overrides);
+
+/**
+ * Registers an in-process listener (used by the service worker) called whenever a
+ * transaction mutating `rules` or `overrides` commits in this context.
+ */
+export function onClassificationChange(listener) {
+  classificationChangeListener = typeof listener === 'function' ? listener : null;
+}
+
+/** Writes a classification rule (adds when `id` is omitted, updates otherwise). */
+export function putRule(rule) {
+  return db.rules.put({ ...rule });
+}
+
+/** Deletes the classification rule with `id`. */
+export function deleteRule(id) {
+  return db.rules.delete(id);
+}
+
+/** Writes a manual category override (`{ key, category }`). */
+export function putOverride(override) {
+  return db.overrides.put({ ...override });
+}
+
+/** Deletes the manual override with `key`. */
+export function deleteOverride(key) {
+  return db.overrides.delete(key);
+}

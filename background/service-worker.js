@@ -2,11 +2,18 @@
 // starts it again on the next event, so it keeps no important state only in memory
 // (PLAN.md invariant 4). It logs nothing when everything works.
 
-import { db, getMeta } from './db.js';
+import { db, getMeta, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
 import { createTracker } from './tracker.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
-import { classify } from './classifier.js';
+import {
+  RECLASSIFY_BATCH_SIZE,
+  RECLASSIFY_META_KEY,
+  classify,
+  createReclassifier,
+  mergeProgressOnReset,
+  stepReclassification,
+} from './classifier.js';
 import { DEFAULT_RULES } from '../shared/categories.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
@@ -129,6 +136,60 @@ async function fillVideoMeta(videoId, meta) {
   await announce(days);
 }
 
+// Reclassifies all stored sessions in blocks of 500 whenever `rules` or `overrides` change
+// (spec B4, PLAN.md invariant 10), keeping progress in `meta` so an interrupted run
+// resumes when Chrome restarts the worker.
+const reclassifier = createReclassifier({
+  batchSize: RECLASSIFY_BATCH_SIZE,
+  store: {
+    resetProgress() {
+      return db.transaction('rw', [db.meta, db.sessions], async () => {
+        const [prev, count] = await Promise.all([
+          db.meta.get(RECLASSIFY_META_KEY),
+          db.sessions.count(),
+        ]);
+        if (count === 0 && !prev?.value) return false;
+        await db.meta.put({
+          key: RECLASSIFY_META_KEY,
+          value: mergeProgressOnReset(prev?.value),
+        });
+        return true;
+      });
+    },
+    step(batchSize) {
+      return db.transaction('rw', [db.sessions, db.rules, db.overrides, db.summaries, db.meta], () =>
+        stepReclassification(
+          {
+            getProgress: async () => (await db.meta.get(RECLASSIFY_META_KEY))?.value,
+            setProgress: (value) => db.meta.put({ key: RECLASSIFY_META_KEY, value }),
+            clearProgress: () => db.meta.delete(RECLASSIFY_META_KEY),
+            readSessionBatch: (lastId, limit) =>
+              lastId == null
+                ? db.sessions.orderBy('id').limit(limit).toArray()
+                : db.sessions.where('id').above(lastId).limit(limit).toArray(),
+            readRules: () => db.rules.toArray(),
+            readOverrides: () => db.overrides.toArray(),
+            applySessionUpdates: (updates) => db.sessions.bulkUpdate(updates),
+            recomputeSummaries: (days) => refreshSummaries(days),
+          },
+          batchSize,
+        ),
+      );
+    },
+    announce,
+  },
+});
+
+onClassificationChange(() => {
+  reclassifier.schedule().catch((error) => {
+    console.error('Diario Attività: impossibile riclassificare le sessioni.', error);
+  });
+});
+
+reclassifier.resume().catch((error) => {
+  console.error('Diario Attività: impossibile riprendere la riclassificazione.', error);
+});
+
 // The tracker: tabs (spec B1) and YouTube videos (B2). Its listeners are added now, while
 // the script first runs: Chrome only wakes a stopped worker for listeners added
 // synchronously at start-up.
@@ -196,6 +257,7 @@ self.diarioDebug = {
   /** Empties every table of the database. */
   async clearAll() {
     await db.transaction('rw', db.tables, () => Promise.all(db.tables.map((table) => table.clear())));
+    await reclassifier.settled();
   },
 };
 
@@ -216,6 +278,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message?.type === PAUSE_CHANGED_MESSAGE) {
     tracker.sync().then(
+      () => sendResponse({ ok: true }),
+      (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
+    );
+    return true;
+  }
+  if (message?.type === RULES_CHANGED_MESSAGE) {
+    reclassifier.schedule().then(
       () => sendResponse({ ok: true }),
       (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
     );
