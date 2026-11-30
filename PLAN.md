@@ -1090,7 +1090,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M8.1 Blacklist, solo dominio list and the single write filter
 - [x] M8.2 Pause, retention and deletion
 - [x] M8.3 Backup, import and reminder
-- [ ] M9.1 Backfill of this PC's Chrome history
+- [x] M9.1 Backfill of this PC's Chrome history
 - [ ] M9.2 Takeout file detection and parsers
 - [ ] M9.3 Import engine: deduplication, durations, phone videos made exact
 - [ ] M9.4 Importa dati passati in Impostazioni, and the unknown device in every view
