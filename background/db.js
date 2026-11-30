@@ -3,6 +3,7 @@
 // same IndexedDB database.
 
 import Dexie from '../lib/dexie.mjs';
+import { journalRecord } from './journal.js';
 
 export const DB_NAME = 'diario-attivita';
 
@@ -45,6 +46,20 @@ export async function getMeta(key) {
 /** Stores `value` under `key` in the meta table, replacing any previous value. */
 export function setMeta(key, value) {
   return db.meta.put({ key, value });
+}
+
+/**
+ * Builds the journal of `day` from its stored sessions and summary, stores it in `journals`
+ * stamped `builtAt` (spec B6) and resolves to the stored row. The service worker's schedule
+ * and the dashboard's requests both build through here.
+ */
+export function storeJournal(day, builtAt) {
+  return db.transaction('rw', db.sessions, db.summaries, db.journals, async () => {
+    const [sessions, summary] = await Promise.all([db.sessions.where('day').equals(day).toArray(), db.summaries.get(day)]);
+    const record = journalRecord(day, sessions, summary, builtAt);
+    await db.journals.put(record);
+    return record;
+  });
 }
 
 /** Message sent to the service worker when `rules` or `overrides` change from a page. */

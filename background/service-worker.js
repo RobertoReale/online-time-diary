@@ -2,12 +2,13 @@
 // starts it again on the next event, so it keeps no important state only in memory
 // (PLAN.md invariant 4). It logs nothing when everything works.
 
-import { db, getMeta, setMeta, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
+import { db, getMeta, setMeta, storeJournal, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
 import { createTracker } from './tracker.js';
 import { createHistorySync } from './history-sync.js';
 import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
+import { createJournalScheduler } from './journal-schedule.js';
 import {
   RECLASSIFY_BATCH_SIZE,
   RECLASSIFY_META_KEY,
@@ -250,6 +251,21 @@ ytHistorySync.register().catch((error) => {
   console.error('Diario Attività: impossibile avviare la lettura della cronologia di YouTube.', error);
 });
 
+// The daily journals (spec B6, "Quando"): yesterday's at 00:05, the missing days when
+// Chrome starts. The days that have data are the distinct values of the sessions' day index
+// (a summary is not enough: "Settimana / Mese" stores empty ones for days without data).
+const journalScheduler = createJournalScheduler({
+  chrome,
+  store: {
+    sessionDays: () => db.sessions.orderBy('day').uniqueKeys(),
+    journals: () => db.journals.toArray(),
+    build: storeJournal,
+  },
+});
+journalScheduler.register().catch((error) => {
+  console.error('Diario Attività: impossibile programmare il diario giornaliero.', error);
+});
+
 // Hooks for the debug page and the end-to-end tests, which call them through
 // serviceWorker.evaluate() (PLAN.md, "Project conventions"). They never send anything
 // anywhere.
@@ -309,6 +325,24 @@ self.diarioDebug = {
   /** The stored summary of `day` (`YYYY-MM-DD`), or undefined. */
   summary(day) {
     return db.summaries.get(day);
+  },
+
+  /**
+   * Runs the start-up catch-up of the journals now, as when Chrome starts (spec B6).
+   * Resolves to the days built, oldest first.
+   */
+  journalCatchUp() {
+    return journalScheduler.catchUp();
+  },
+
+  /** Runs what the 00:05 alarm does now. Resolves to the days built. */
+  journalDaily() {
+    return journalScheduler.daily();
+  },
+
+  /** Every stored journal (`{ day, text, builtAt }`), by day. */
+  allJournals() {
+    return db.journals.toArray();
   },
 
   /** Empties every table of the database. */

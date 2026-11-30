@@ -2,7 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { buildJournal, formatDuration, formatHours, MERGE_GAP_MS, MIN_BLOCK_MS } from '../background/journal.js';
+import {
+  LLM_CONTEXT_LINES,
+  buildJournal,
+  concatJournals,
+  dayWithWeekday,
+  formatDuration,
+  formatHours,
+  journalDaysToBuild,
+  journalIsComplete,
+  journalRecord,
+  llmText,
+  MERGE_GAP_MS,
+  MIN_BLOCK_MS,
+  nextJournalBuildTime,
+  previousDay,
+  sessionLine,
+} from '../background/journal.js';
 import { computeDaySummary } from '../background/summary.js';
 
 const DAY = '2026-11-29';
@@ -251,4 +267,88 @@ test('formatDuration and formatHours follow the example: "N min", "X h YY"', () 
   assert.equal(formatDuration(0), '0 min');
   assert.equal(formatHours(50 * 60), '0 h 50');
   assert.equal(formatHours(305 * 60), '5 h 05');
+});
+
+test('nextJournalBuildTime: the next local 00:05, never the present instant', () => {
+  assert.equal(nextJournalBuildTime(at(10, 0)), new Date(2026, 10, 30, 0, 5).getTime());
+  assert.equal(nextJournalBuildTime(at(0, 4, 59)), at(0, 5));
+  assert.equal(nextJournalBuildTime(at(0, 5)), new Date(2026, 10, 30, 0, 5).getTime());
+  assert.equal(nextJournalBuildTime(at(23, 59)), new Date(2026, 10, 30, 0, 5).getTime());
+  // End of month and end of year.
+  assert.equal(nextJournalBuildTime(new Date(2026, 11, 31, 12, 0).getTime()), new Date(2027, 0, 1, 0, 5).getTime());
+});
+
+test('previousDay: the local day before, across months and years', () => {
+  assert.equal(previousDay(at(0, 5)), '2026-11-28');
+  assert.equal(previousDay(new Date(2026, 11, 1, 0, 5).getTime()), '2026-11-30');
+  assert.equal(previousDay(new Date(2027, 0, 1, 9, 0).getTime()), '2026-12-31');
+});
+
+test('journalIsComplete: only a journal built after its day ended holds the whole day', () => {
+  const midnight = new Date(2026, 10, 30).getTime();
+  assert.equal(journalIsComplete(undefined, DAY), false);
+  assert.equal(journalIsComplete({ day: DAY, text: '# x\n', builtAt: midnight - 1 }, DAY), false);
+  assert.equal(journalIsComplete({ day: DAY, text: '# x\n', builtAt: midnight }, DAY), true);
+  assert.equal(journalIsComplete({ day: DAY, builtAt: midnight + 1 }, DAY), false);
+});
+
+test('journalDaysToBuild: past days with data and no complete journal, oldest first, today excluded', () => {
+  const complete = { day: '2026-11-26', text: 'x', builtAt: new Date(2026, 10, 27, 0, 5).getTime() };
+  const partial = { day: '2026-11-27', text: 'x', builtAt: new Date(2026, 10, 27, 15, 0).getTime() };
+  const days = ['2026-11-29', '2026-11-30', '2026-11-26', '2026-11-27', '2026-11-25', '2026-11-29'];
+  assert.deepEqual(journalDaysToBuild(days, [partial, complete], '2026-11-30'), ['2026-11-25', '2026-11-27', '2026-11-29']);
+  assert.deepEqual(journalDaysToBuild([], [], '2026-11-30'), []);
+});
+
+test('journalRecord: the day, its journal and when it was built', () => {
+  const sessions = [session('r1', at(9, 0), at(9, 30), { domain: 'a.it' })];
+  const record = journalRecord(DAY, sessions, undefined, 42);
+  assert.deepEqual(record, { day: DAY, text: buildJournal(DAY, sessions), builtAt: 42 });
+});
+
+test('llmText: two lines of context in Italian, a blank line, then the journals one after the other', () => {
+  const texts = ['# Diario 2026-11-28 (sabato)\nA\n', '# Diario 2026-11-29 (domenica)\nB\n'];
+  assert.equal(LLM_CONTEXT_LINES.length, 2);
+  assert.match(LLM_CONTEXT_LINES[0], /mia attività online/);
+  assert.match(LLM_CONTEXT_LINES[1], /stimat/);
+  assert.equal(concatJournals(texts), '# Diario 2026-11-28 (sabato)\nA\n\n# Diario 2026-11-29 (domenica)\nB\n');
+  assert.equal(llmText(texts), `${LLM_CONTEXT_LINES[0]}\n${LLM_CONTEXT_LINES[1]}\n\n${concatJournals(texts)}`);
+});
+
+test('dayWithWeekday: the day as the heading writes it', () => {
+  assert.equal(dayWithWeekday('2026-11-30'), '2026-11-30 (lunedì)');
+});
+
+test('sessionLine: one session, nothing merged or dropped, estimates marked', () => {
+  assert.equal(
+    sessionLine(session('l1', at(9, 0), at(9, 0, 20), { domain: 'a.it', title: 'Pagina\nA' })),
+    '09:00–09:00 · PC · studio · a.it — "Pagina A" (20 s)',
+  );
+  assert.equal(
+    sessionLine(
+      session('l2', at(21, 15), at(21, 40), {
+        device: 'phone',
+        source: 'chrome_sync',
+        domain: 'instagram.com',
+        timePrecision: 'approx',
+        estimated: true,
+        category: 'social',
+      }),
+    ),
+    '~21:15–21:40 · telefono · social · instagram.com (25 min, stimato)',
+  );
+  assert.equal(
+    sessionLine(session('l3', at(10, 6), at(10, 6, 10), { search: { engine: 'google', query: 'come funziona indexeddb' } })),
+    '10:06 · PC · studio · ricerca: "come funziona indexeddb"',
+  );
+  assert.equal(
+    sessionLine(
+      session('l4', at(10, 41), at(11, 5), {
+        domain: 'youtube.com',
+        title: 'Un video',
+        yt: { videoId: 'vid0000001', channel: 'Canale', isShort: false, videoDurationSec: 24 * 60, watchedSec: 22 * 60 },
+      }),
+    ),
+    '10:41–11:05 · PC · YouTube · "Un video" — Canale · guardati 22 su 24 min',
+  );
 });

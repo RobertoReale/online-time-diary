@@ -76,7 +76,9 @@ background/
   tracker.js           tracker: Chrome events, alarm and yt-heartbeats → tab and video activities → session records
   yt-meta.js           oEmbed lookup (through a passed-in fetchImpl), metadata merge, ytSeen rows
   summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
-  journal.js           pure daily journal (buildJournal): one day as Markdown for an LLM
+  journal.js           pure daily journal (buildJournal): one day as Markdown for an LLM; when a
+                       journal is complete, the days to catch up, the text copied for an LLM
+  journal-schedule.js  journal schedule (B6): the 00:05 alarm and the start-up catch-up (adapter)
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
   yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
@@ -86,14 +88,15 @@ content/
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
                        dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
-                       "Categorie" and "Impostazioni" (its "Sincronizzazioni" section)
+                       "Categorie", "Diario" and "Impostazioni" (its "Sincronizzazioni" section)
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
   settings-model.js    pure: the "Sincronizzazioni" section (last reads, flags and warnings in Italian)
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
-  explore-model.js     pure: "Esplora" state in the hash, rows, CSV/JSON exports, bulk category overrides
+  explore-model.js     pure: "Esplora" state in the hash, rows, CSV/JSON/LLM-text exports, bulk category overrides
+  journal-model.js     pure: "Diario" days and periods, which journals to build, status line, .md/.json exports
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 popup/
   popup.html, popup.js, popup.css
@@ -128,7 +131,10 @@ tests/
   yt-history-parser.test.js  unit tests for the parser in background/yt-history-sync.js, on the synthetic page
   yt-history-sync.test.js    unit tests for deduplication, estimates and the adapter of background/yt-history-sync.js
   yt-history-real.test.js    the parser on the owner's saved history page; skipped when that file is absent
-  journal.test.js      unit tests for background/journal.js: a fixed day against fixtures/journal-expected.md
+  journal.test.js      unit tests for background/journal.js: a fixed day against fixtures/journal-expected.md;
+                       scheduling helpers, LLM text, single session lines
+  journal-schedule.test.js  unit tests for background/journal-schedule.js, on a fake chrome.*
+  journal-model.test.js  unit tests for dashboard/journal-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -152,6 +158,9 @@ tests/
     categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours
     explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
+    journal.spec.js        the 00:05 alarm; the start-up catch-up builds two seeded past days; "Diario"
+                           shows them, builds today's on request; "Copia per LLM"; .md and .json
+                           exports; Esplora's "testo per LLM" export
     history-sync.spec.js   the 15-minute alarm exists; real Chromium reports isLocal, local visits give no session
     estimates.spec.js      estimates hatched in "Oggi" and "Settimana / Mese"; "includi stime" off takes
                            exactly their time out; "Impostazioni" → "Sincronizzazioni"
@@ -167,9 +176,8 @@ PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
-Later tasks add the rest of `background/` (journal scheduling), the other
-views of the dashboard and the rest of `shared/`, following the spec's
-"Struttura delle cartelle".
+Later tasks add the rest of the dashboard's "Impostazioni" and the rest of
+`shared/`, following the spec's "Struttura delle cartelle".
 
 ## Tab tracker
 
@@ -400,7 +408,7 @@ extension page open nobody receives the message, which is normal.
 `background/journal.js` is pure: `buildJournal(day, sessions, summary)` returns the day's
 journal (spec B6) as Markdown, laid out as the spec's example. `summary` is the day's
 `computeDaySummary` result (computed from `sessions` when it is missing); sessions of other
-days are ignored. Nothing builds or stores journals yet: that is task M7.2.
+days are ignored.
 
 - **Heading and totals.** `# Diario <YYYY-MM-DD> (<weekday in Italian>)`, then "Totale
   online" (the total, then each device with time), "Per categoria" (largest first) and
@@ -425,6 +433,27 @@ days are ignored. Nothing builds or stores journals yet: that is task M7.2.
 - **Durations** follow the example: `N min` under an hour, `X h YY` from an hour on, the
   total `X h YY min`; categories and devices always `X h YY` ("0 h 50"). Minutes are rounded.
 
+### When journals are built
+
+Journals are stored in the `journals` table as `{ day, text, builtAt }` (spec B6, "Quando";
+`storeJournal(day, builtAt)` in `background/db.js` builds one from the day's stored sessions
+and summary). A journal is *complete* when it was built after its day ended; one built
+during its day (today's, on request) is not, and is built again when next needed.
+
+- **00:05.** `background/journal-schedule.js` keeps a one-shot alarm, `journal-daily`, at
+  the next local 00:05 (one-shot rather than periodic, so it stays at 00:05 across daylight
+  saving changes; it is set again after each run and created at start-up when missing). It
+  builds yesterday's journal, even when one exists, then any other missing day.
+- **Start-up catch-up.** On `runtime.onStartup` and `onInstalled`, every day before today
+  that has sessions and no complete journal is built, oldest first. The days that have
+  sessions come from the `day` index of `sessions` (`uniqueKeys`), not from `summaries`:
+  "Settimana / Mese" stores empty summaries for days without data, which would give empty
+  journals.
+- **Today** is built only on request: "Genera il diario di oggi" in the "Diario" view, or a
+  copy or export whose period includes today.
+- Builds never run at the same time. `self.diarioDebug.journalCatchUp()`,
+  `journalDaily()` and `allJournals()` let the end-to-end tests drive all this.
+
 ## Dashboard
 
 `chrome-extension://<id>/dashboard/dashboard.html`, also opened by the popup's "Apri
@@ -433,8 +462,8 @@ B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazio
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
-"Oggi", "Settimana / Mese", "Esplora" and "Categorie" are built, "Impostazioni" has its
-"Sincronizzazioni" section, and "Diario" says "In arrivo".
+"Oggi", "Settimana / Mese", "Esplora", "Categorie" and "Diario" are built, and
+"Impostazioni" has its "Sincronizzazioni" section.
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -534,19 +563,38 @@ date range (all of them when no period is set) and filters them in memory. It sh
   order; a text field starting with `=`, `+`, `-` or `@` gets a leading `'`, so a page
   title cannot become a spreadsheet formula. The JSON holds the filters, the totals and
   the sessions as stored;
+- "Esporta testo per LLM": a `.txt` file that starts with the same two lines of context as
+  the journal copy, then the filters in words and the totals, then every result in time
+  order under its day's heading (`## YYYY-MM-DD (weekday)`), one line each, written as in
+  the journal's timeline but with nothing merged or left out (a page adds its title);
 - "Cambia categoria a tutti": after a confirmation, it saves one URL override
   (`url:<normalized URL>`) per distinct page among the results, in one transaction, so
   exactly those pages change category (the rest of their site does not) and the service
   worker reclassifies the past. Results without a URL are left as they are. The
   overrides are listed, and can be removed, in "Categorie".
 
+"Diario" (pure `dashboard/journal-model.js`) shows one day's journal as stored, with when it
+was built. It opens on yesterday, the last whole day; "‹ Precedente", the date picker and
+"Successivo ›" (never past today) choose the day. A past day with sessions and no complete
+journal gets it built when shown, as the start-up catch-up would; a day without sessions
+says "Nessuna attività registrata in questo giorno."; today shows "Genera il diario di
+oggi" (then "Rigenera il diario di oggi"). Below, a period "Dal" / "Al" (set to the chosen
+day whenever the day changes) with:
+
+- "Copia per LLM": puts on the clipboard two lines of context in Italian (whose data it is,
+  what `~`, "(stimato)", "(durata non misurata)" and "ora non nota" mean), a blank line, and
+  the journals of the period one after the other. Days without data are left out;
+- "Esporta" with "Diari (.md)": the same journals one after the other, without the context,
+  in `diario-YYYY-MM-DD.md` or `diario-<from>_<to>.md`; with "Dati grezzi (.json)": the
+  stored sessions (oldest first) and summaries of the period, with the export time.
+
 The page redraws when the service worker sends `{ type: 'data-changed', day }` for a
 shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
 system setting (`prefers-color-scheme`), the charts included. What the views show is
 computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
 `dashboard/period-model.js`, `dashboard/categories-model.js`,
-`dashboard/explore-model.js`, `dashboard/estimates-model.js` and
-`dashboard/settings-model.js`, all tested in node. Each
+`dashboard/explore-model.js`, `dashboard/estimates-model.js`,
+`dashboard/settings-model.js` and `dashboard/journal-model.js`, all tested in node. Each
 category has one fixed colour, defaulting to `shared/categories.js` (with any custom
 colours/categories stored in `meta.categories`), the same in every dashboard view and in
 both schemes.
