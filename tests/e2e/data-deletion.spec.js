@@ -374,7 +374,13 @@ test('"Pausa" sets meta.paused for the chosen duration, shows "II", and "Riprend
     }),
   );
   expect(Math.abs(paused.until - (clicked + 2 * 60 * 60 * 1000))).toBeLessThan(60_000);
-  await expect(page.locator('#pause-state')).toHaveText(`In pausa fino alle ${formatClock(paused.until)}`);
+  // After 22:00 the two hours end tomorrow, and the text says so.
+  const endsTomorrow = localDay(paused.until) !== localDay(clicked);
+  await expect(page.locator('#pause-state')).toHaveText(
+    endsTomorrow
+      ? `In pausa fino a domani alle ${formatClock(paused.until)}`
+      : `In pausa fino alle ${formatClock(paused.until)}`,
+  );
   await expect.poll(() => serviceWorker.evaluate(() => chrome.action.getBadgeText({}))).toBe('II');
 
   // Without an end.

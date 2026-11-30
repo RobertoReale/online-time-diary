@@ -18,8 +18,9 @@ records, as sessions in the local database:
 
 Each session is classified into a category (see "Classifier"). Each day gets a summary and
 a journal for an LLM (see "Daily summary" and "Daily journal"). The privacy lists, the
-pause, retention, deletion and backup are in "Impostazioni". Importing past data (the
-spec's A2, milestone M9 of the plan) is not built yet.
+pause, retention, deletion and backup are in "Impostazioni". Of the past data (the spec's
+A2, milestone M9 of the plan), this PC's Chrome history from before the installation is
+imported (see "History backfill"); the Google Takeout import is not built yet.
 
 ## Use
 
@@ -77,7 +78,7 @@ Tests drive the service worker through `serviceWorker.evaluate(...)` and the deb
 in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `summary(day)`,
 `clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`, `ytHistorySync()`,
 `journalCatchUp()`, `journalDaily()`, `allJournals()`, `applyRetention()`,
-`backupSettled()`).
+`backupSettled()`, `runBackfill()`, `setTrackingStartedAt(ms)`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -105,6 +106,8 @@ background/
   backup.js            pure backup (B7): the file's format, reading it back, the merge by key, the 7-day reminder
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
+  backfill.js          this PC's Chrome history before live recording (M9.1): pure planBackfill; adapter
+                       with progress in meta.backfill, run after the install and on demand
   yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
                        deduplication into phone sessions; alarm adapter (modes 1 and 2)
 content/
@@ -166,6 +169,8 @@ tests/
   journal-schedule.test.js  unit tests for background/journal-schedule.js, on a fake chrome.*
   retention.test.js    unit tests for background/retention.js: cutoff days, the run, the daily alarm
   backup.test.js       unit tests for background/backup.js: file format, merge by key, reminder and its texts
+  backfill.test.js     unit tests for background/backfill.js: planning (cut-off, devices, ids, transitions,
+                       estimates, YouTube fields), the adapter's progress, batches, install run and resume
   journal-model.test.js  unit tests for dashboard/journal-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
@@ -202,6 +207,9 @@ tests/
                            retention of 1 month removes older sessions and keeps their summaries; "Pausa"
     backup.spec.js         every table seeded, exported, deleted and imported back deep-equal; a second
                            import changes nothing; merge by id; the "!" badge and line, "II" first
+    backfill.spec.js       the install sets trackingStartedAt and runs the backfill; two chrome.history.addUrl
+                           visits before it become two backfill sessions; a second run adds nothing;
+                           in a batch mixing a stored id and a new one, the stored session is left as it is
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -426,6 +434,44 @@ to `false` (a read that finds no visit at all leaves it as it is).
 Assumption of the spec: the only synced devices are this PC and the phone, so another
 synced computer's visits would count as the phone's. `diarioDebug.historySync()` runs a
 read at once.
+
+## History backfill
+
+`background/backfill.js` turns this PC's Chrome history from before live recording into
+sessions (PLAN.md task M9.1; spec A2, whose scope the plan extends to the local history).
+`meta.trackingStartedAt` is when live recording began: set at the install, or, on a
+database that lacks it, to the start of the oldest session from `tab`, `youtube`,
+`chrome_sync` or `yt_account` (now when there is none). The extension never changes it
+afterwards; `diarioDebug.setTrackingStartedAt(ms)` moves it for tests.
+
+The adapter calls `chrome.history.search({ text: '', startTime: 0, endTime:
+trackingStartedAt, maxResults: 100000 })`, then `chrome.history.getVisits` for 100 pages at
+a time. The pure `planBackfill` keeps the visits before `trackingStartedAt`, without the
+pages the tracker ignores and the transitions B3a drops (`reload`, `auto_subframe`,
+`manual_subframe`). A visit with `isLocal === false` is the phone's (`device: 'phone'`,
+`id: 'sync-<visitId>'`, the id B3a gives the same visit), any other is this PC's
+(`device: 'pc'`, `id: 'hist-<visitId>'`). Durations are estimated per device as in B3a (time
+to the next visit, at most 5 minutes; 1 minute for the last; never past midnight). Every
+session has `source: 'backfill'`, `timePrecision: 'exact'`, `estimated: true` and the search
+of a results page; a `youtube.com/watch` or `/shorts` visit also gets `yt.videoId` and its
+title without " - YouTube" (no `watchedSec`).
+
+Sessions are written 1,000 at a time through the tracker's write path (privacy filter,
+classifier, `ytSeen` rows, the summaries of the days written, `data-changed`), except that
+an id already stored is skipped: a run never replaces recorded data, so a phone visit B3a
+has read keeps its `chrome_sync` session, and running the backfill again adds nothing
+(PLAN.md invariant 13). Each batch's summaries are recomputed in the batch's own
+transaction, so no separate summary pass is needed.
+
+Progress is in `meta.backfill`, `{ state, done, total, oldest, newest }`: `state` is
+`reading` (`done` of `total` pages read), then `writing` (`done` of `total` sessions
+written), then `done`, or `error` when a run failed; `oldest` and `newest` are the starts of
+the oldest and newest visit imported (kept across runs). The backfill runs by itself after
+`runtime.onInstalled` with reason `install` or `update` when `meta.backfill` is absent, and
+on demand through `diarioDebug.runBackfill()`, which resolves to the final progress plus
+`added`, the sessions it wrote. Runs never overlap. A run the worker's stop interrupts
+(`reading` or `writing`) starts again when the worker starts: the history is read again and
+what is already stored is skipped.
 
 ## YouTube history page parser
 

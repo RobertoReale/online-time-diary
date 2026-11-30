@@ -15,6 +15,7 @@ import {
 } from './db.js';
 import { createTracker } from './tracker.js';
 import { createHistorySync } from './history-sync.js';
+import { LIVE_SOURCES, TRACKING_STARTED_META_KEY, createBackfill } from './backfill.js';
 import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
@@ -48,9 +49,15 @@ async function seedDefaultRules() {
 }
 
 // Registered synchronously at start-up so Chrome wakes the worker for the install event.
-chrome.runtime.onInstalled.addListener(() => {
+// On an install or an update it also marks when live recording began and, the first time,
+// imports the history from before then (PLAN.md task M9.1; `backfill` is defined below and
+// exists by the time the event arrives).
+chrome.runtime.onInstalled.addListener((details) => {
   seedDefaultRules().catch((error) => {
     console.error('Diario Attività: impossibile caricare le regole predefinite.', error);
+  });
+  backfill.installed(details?.reason).catch((error) => {
+    console.error('Diario Attività: impossibile importare la cronologia di Chrome.', error);
   });
 });
 
@@ -115,23 +122,30 @@ async function privacySettings() {
  * Every session reaches the database through here, and here first through applyPrivacy
  * (PLAN.md invariant 12): a blacklisted domain is dropped before anything (session, ytSeen
  * row, summary) is derived from it, a "solo dominio" one is stripped to its domain.
- * Resolves to the records written.
+ * With `skipExisting`, a record whose id is already stored is left out, so an import never
+ * overwrites recorded data (PLAN.md invariant 13). Resolves to the records written.
  */
-async function writeSessions(input, { ytSeen = false, classifySessions = false } = {}) {
+async function writeSessions(input, { ytSeen = false, classifySessions = false, skipExisting = false } = {}) {
   if (input.length === 0) return [];
   // Read before the transaction: Dexie ends a transaction that awaits anything else.
   const settings = await privacySettings();
   const records = input.map((record) => applyPrivacy(record, settings)).filter(Boolean);
   if (records.length === 0) return [];
-  const days = daysOf(records);
+  const days = new Set();
   const tables = classifySessions
     ? [db.sessions, db.ytSeen, db.summaries, db.rules, db.overrides]
     : [db.sessions, db.ytSeen, db.summaries];
   const written = await db.transaction('rw', tables, async () => {
     let toWrite = records;
+    if (skipExisting) {
+      const stored = await db.sessions.bulkGet(records.map((record) => record.id));
+      toWrite = records.filter((_record, i) => !stored[i]);
+      if (toWrite.length === 0) return [];
+    }
+    for (const day of daysOf(toWrite)) days.add(day);
     if (classifySessions) {
       const [rules, overrides] = await Promise.all([db.rules.toArray(), db.overrides.toArray()]);
-      toWrite = records.map((record) => ({ ...record, ...classify(record, rules, overrides) }));
+      toWrite = toWrite.map((record) => ({ ...record, ...classify(record, rules, overrides) }));
     }
     await db.sessions.bulkPut(toWrite);
     const seen = ytSeen ? ytSeenEntries(toWrite) : [];
@@ -139,13 +153,22 @@ async function writeSessions(input, { ytSeen = false, classifySessions = false }
     await refreshSummaries(days);
     return toWrite;
   });
-  await announce(days);
+  if (written.length > 0) await announce(days);
   return written;
 }
 
 /** The live write of the tracker and of both syncs. Resolves to the records written. */
 function putSessions(records) {
   return writeSessions(records, { ytSeen: true, classifySessions: true });
+}
+
+/**
+ * The write of the history backfill (PLAN.md task M9.1): like the live one, except that a
+ * session already stored is never replaced (invariant 13). A phone visit B3a has already
+ * read keeps its `chrome_sync` record, which has the same `sync-<visitId>` id.
+ */
+function putNewSessions(records) {
+  return writeSessions(records, { ytSeen: true, classifySessions: true, skipExisting: true });
 }
 
 /** Fills the title and channel the stored sessions of a video lack; known values stay. */
@@ -268,6 +291,28 @@ historySync.register().catch((error) => {
   console.error('Diario Attività: impossibile avviare la lettura della cronologia sincronizzata.', error);
 });
 
+// This PC's Chrome history from before live recording began (PLAN.md task M9.1): run once
+// after the install (see onInstalled above) or on demand, and resumed here when the
+// worker's stop interrupted it.
+const backfill = createBackfill({
+  chrome,
+  store: {
+    getMeta,
+    setMeta,
+    async oldestLiveStart() {
+      const oldest = await db.sessions
+        .orderBy('start')
+        .filter((session) => LIVE_SOURCES.includes(session.source))
+        .first();
+      return oldest?.start;
+    },
+    putNewSessions,
+  },
+});
+backfill.resume().catch((error) => {
+  console.error('Diario Attività: impossibile riprendere la lettura della cronologia di Chrome.', error);
+});
+
 // The request function of mode 1 of the YouTube history read (spec B3b), which lets through
 // no other URL: this is one of the only two requests the extension may make (invariant 1).
 function historyPageRequest(url, init) {
@@ -381,6 +426,24 @@ self.diarioDebug = {
    */
   ytHistorySync() {
     return ytHistorySync.run();
+  },
+
+  /**
+   * Imports this PC's Chrome history from before `meta.trackingStartedAt` now (PLAN.md task
+   * M9.1). Resolves to the final `meta.backfill` (`{ state, done, total, oldest, newest }`)
+   * with `added`, the number of sessions this run wrote.
+   */
+  runBackfill() {
+    return backfill.run();
+  },
+
+  /**
+   * Sets `meta.trackingStartedAt` (ms), the time live recording began, which the extension
+   * itself never changes once set: tests move it to bring visits into the backfill.
+   */
+  setTrackingStartedAt(at) {
+    if (!Number.isFinite(at)) throw new Error(`invalid time: ${at}`);
+    return setMeta(TRACKING_STARTED_META_KEY, at);
   },
 
   /** Every stored session, oldest first. */
