@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<!--
+  Synthetic copy of https://www.youtube.com/feed/history, built by hand for
+  tests/yt-history-parser.test.js (task M6.2). Every title, channel and id is invented.
+  The structure follows the page's ytInitialData: one itemSectionRenderer per day, its
+  header (itemSectionHeaderRenderer) after its contents in three sections out of four,
+  Shorts in a reelShelfRenderer, and the four item kinds the spec names: videoRenderer,
+  lockupViewModel, reelItemRenderer, shortsLockupViewModel. Menus, overlays and endpoints
+  carry the same ids again, as on the real page, so the parser must not count them twice.
+  Headers are Italian; they are read at 30 Nov 2026 (a Monday) by the test.
+-->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Cronologia - YouTube</title>
+<script nonce="synthetic">var ytcfg = {"HL": "it"}; if (window.ytInitialData) { console.log("ytInitialData already set"); }</script>
+</head>
+<body>
+<script nonce="synthetic">var ytInitialData = {
+  "responseContext": {
+    "serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "browse_id", "value": "FEhistory"}]}],
+    "webResponseContextExtensionData": {"hasDecorated": true}
+  },
+  "contents": {
+    "twoColumnBrowseResultsRenderer": {
+      "tabs": [{
+        "tabRenderer": {
+          "endpoint": {"browseEndpoint": {"browseId": "FEhistory"}},
+          "selected": true,
+          "content": {
+            "sectionListRenderer": {
+              "contents": [
+                {
+                  "itemSectionRenderer": {
+                    "contents": [
+                      {
+                        "videoRenderer": {
+                          "videoId": "oggiVideo01",
+                          "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/oggiVideo01/hqdefault.jpg", "width": 168, "height": 94}]},
+                          "title": {"runs": [{"text": "Lezione 3: graffe }; e virgolette \"doppie\""}], "accessibility": {"accessibilityData": {"label": "Lezione 3 di Canale Cucina 12 minuti e 34 secondi"}}},
+                          "descriptionSnippet": {"runs": [{"text": "Una lezione di prova."}]},
+                          "longBylineText": {"runs": [{"text": "Canale Cucina", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCcucina0000000000000000", "canonicalBaseUrl": "/@canalecucina"}}}]},
+                          "lengthText": {"accessibility": {"accessibilityData": {"label": "12 minuti e 34 secondi"}}, "simpleText": "12:34"},
+                          "viewCountText": {"simpleText": "1234 visualizzazioni"},
+                          "navigationEndpoint": {
+                            "commandMetadata": {"webCommandMetadata": {"url": "/watch?v=oggiVideo01&pp=synthetic", "webPageType": "WEB_PAGE_TYPE_WATCH"}},
+                            "watchEndpoint": {"videoId": "oggiVideo01"}
+                          },
+                          "ownerText": {"runs": [{"text": "Canale Cucina", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCcucina0000000000000000"}}}]},
+                          "shortBylineText": {"runs": [{"text": "Canale Cucina"}]},
+                          "menu": {"menuRenderer": {"items": [
+                            {"menuServiceItemRenderer": {"text": {"runs": [{"text": "Aggiungi alla coda"}]}, "serviceEndpoint": {"signalServiceEndpoint": {"actions": [{"addToPlaylistCommand": {"videoId": "oggiVideo01", "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE"}}]}}}},
+                            {"menuServiceItemRenderer": {"text": {"runs": [{"text": "Rimuovi dalla cronologia"}]}, "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "synthetic"}}}}
+                          ]}},
+                          "thumbnailOverlays": [
+                            {"thumbnailOverlayResumePlaybackRenderer": {"percentDurationWatched": 100}},
+                            {"thumbnailOverlayTimeStatusRenderer": {"text": {"simpleText": "12:34"}, "style": "DEFAULT"}},
+                            {"thumbnailOverlayToggleButtonRenderer": {"untoggledTooltip": "Guarda più tardi", "untoggledServiceEndpoint": {"playlistEditEndpoint": {"playlistId": "WL", "actions": [{"addedVideoId": "oggiVideo01", "action": "ACTION_ADD_VIDEO"}]}}}}
+                          ]
+                        }
+                      },
+                      {
+                        "reelShelfRenderer": {
+                          "title": {"runs": [{"text": "Shorts"}]},
+                          "items": [
+                            {
+                              "reelItemRenderer": {
+                                "videoId": "oggiShort01",
+                                "headline": {"simpleText": "Short di oggi uno"},
+                                "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/oggiShort01/frame0.jpg", "width": 405, "height": 720}]},
+                                "viewCountText": {"simpleText": "10.000 visualizzazioni"},
+                                "navigationEndpoint": {
+                                  "commandMetadata": {"webCommandMetadata": {"url": "/shorts/oggiShort01", "webPageType": "WEB_PAGE_TYPE_SHORTS"}},
+                                  "reelWatchEndpoint": {"videoId": "oggiShort01"}
+                                },
+                                "accessibility": {"accessibilityData": {"label": "Short di oggi uno - riproduci lo Short"}},
+                                "style": "REEL_ITEM_STYLE_AVATAR_CIRCLE"
+                              }
+                            },
+                            {
+                              "reelItemRenderer": {
+                                "videoId": "oggiShort02",
+                                "headline": {"simpleText": "Short di oggi due"},
+                                "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/oggiShort02/frame0.jpg", "width": 405, "height": 720}]},
+                                "navigationEndpoint": {
+                                  "commandMetadata": {"webCommandMetadata": {"url": "/shorts/oggiShort02", "webPageType": "WEB_PAGE_TYPE_SHORTS"}},
+                                  "reelWatchEndpoint": {"videoId": "oggiShort02"}
+                                }
+                              }
+                            }
+                          ],
+                          "icon": {"iconType": "YOUTUBE_SHORTS_BRAND_24"}
+                        }
+                      },
+                      {
+                        "lockupViewModel": {
+                          "contentImage": {"thumbnailViewModel": {
+                            "image": {"sources": [{"url": "https://i.ytimg.com/vi/oggiLockup1/hqdefault.jpg", "width": 480, "height": 270}]},
+                            "overlays": [{"thumbnailOverlayBadgeViewModel": {"thumbnailBadges": [{"thumbnailBadgeViewModel": {"text": "1:02:03", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"}}], "position": "THUMBNAIL_OVERLAY_BADGE_POSITION_BOTTOM_END"}}]
+                          }},
+                          "metadata": {"lockupMetadataViewModel": {
+                            "title": {"content": "Concerto dal vivo"},
+                            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+                              {"metadataParts": [{"text": {"content": "Orchestra Sinfonica"}}]},
+                              {"metadataParts": [{"text": {"content": "5678 visualizzazioni"}}, {"text": {"content": "2 anni fa"}}]}
+                            ], "delimiter": " • "}},
+                            "menuButton": {"buttonViewModel": {"onTap": {"innertubeCommand": {"showSheetCommand": {"panelLoadingStrategy": {"inlineContent": {"sheetViewModel": {"content": {"listViewModel": {"listItems": [
+                              {"listItemViewModel": {"title": {"content": "Aggiungi alla coda"}, "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"signalServiceEndpoint": {"actions": [{"addToPlaylistCommand": {"videoId": "oggiLockup1"}}]}}}}}}},
+                              {"listItemViewModel": {"title": {"content": "Salva in una playlist"}, "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"addToPlaylistServiceEndpoint": {"videoId": "oggiLockup1"}}}}}}}
+                            ]}}}}}}}}}}
+                          }},
+                          "contentId": "oggiLockup1",
+                          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                          "rendererContext": {
+                            "accessibilityContext": {"label": "Concerto dal vivo 1 ora, 2 minuti"},
+                            "commandContext": {"onTap": {"innertubeCommand": {
+                              "commandMetadata": {"webCommandMetadata": {"url": "/watch?v=oggiLockup1", "webPageType": "WEB_PAGE_TYPE_WATCH"}},
+                              "watchEndpoint": {"videoId": "oggiLockup1"}
+                            }}}
+                          }
+                        }
+                      }
+                    ],
+                    "trackingParams": "c3ludGhldGljLW9nZ2k=",
+                    "header": {"itemSectionHeaderRenderer": {"title": {"runs": [{"text": "Oggi"}]}, "trackingParams": "c3ludGhldGljLWhlYWRlcg=="}}
+                  }
+                },
+                {
+                  "itemSectionRenderer": {
+                    "header": {"itemSectionHeaderRenderer": {"title": {"simpleText": "Ieri"}}},
+                    "contents": [
+                      {
+                        "lockupViewModel": {
+                          "contentImage": {"thumbnailViewModel": {
+                            "image": {"sources": [{"url": "https://i.ytimg.com/vi/ieriLockup1/hqdefault.jpg", "width": 480, "height": 270}]},
+                            "overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": {"text": "45:00"}}]}}]
+                          }},
+                          "metadata": {"lockupMetadataViewModel": {
+                            "title": {"content": "Documentario sulle Alpi"},
+                            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+                              {"metadataParts": [{"text": {"content": "Natura e Montagna", "commandRuns": [{"startIndex": 0, "length": 17, "onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": "UCnatura00000000000000000"}}}}]}}]},
+                              {"metadataParts": [{"text": {"content": "99 visualizzazioni"}}]}
+                            ]}}
+                          }},
+                          "contentId": "ieriLockup1",
+                          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO"
+                        }
+                      },
+                      {
+                        "reelShelfRenderer": {
+                          "title": {"runs": [{"text": "Shorts"}]},
+                          "items": [
+                            {
+                              "shortsLockupViewModel": {
+                                "entityId": "shorts-shelf-item-ieriShorts1",
+                                "accessibilityText": "Gatto che salta, 3 milioni di visualizzazioni - riproduci lo Short",
+                                "thumbnail": {"sources": [{"url": "https://i.ytimg.com/vi/ieriShorts1/oardefault.jpg", "width": 1080, "height": 1920}]},
+                                "onTap": {"innertubeCommand": {
+                                  "commandMetadata": {"webCommandMetadata": {"url": "/shorts/ieriShorts1", "webPageType": "WEB_PAGE_TYPE_SHORTS"}},
+                                  "reelWatchEndpoint": {"videoId": "ieriShorts1", "overlay": {"reelPlayerOverlayRenderer": {"style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS"}}}
+                                }},
+                                "inlinePlayerData": {"onVisible": {"innertubeCommand": {"watchEndpoint": {"videoId": "ieriShorts1"}}}},
+                                "menuOnTap": {"innertubeCommand": {"showSheetCommand": {"panelLoadingStrategy": {"inlineContent": {"sheetViewModel": {"content": {"listViewModel": {"listItems": [
+                                  {"listItemViewModel": {"title": {"content": "Non mi interessa"}, "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"feedbackEndpoint": {"feedbackToken": "synthetic"}}}}}}}
+                                ]}}}}}}}},
+                                "overlayMetadata": {"primaryText": {"content": "Gatto che salta"}, "secondaryText": {"content": "3 Mln di visualizzazioni"}}
+                              }
+                            },
+                            {
+                              "shortsLockupViewModel": {
+                                "entityId": "shorts-shelf-item-ieriShorts2",
+                                "accessibilityText": "Trucco di magia, 12 visualizzazioni - riproduci lo Short",
+                                "onTap": {"innertubeCommand": {
+                                  "commandMetadata": {"webCommandMetadata": {"url": "/shorts/ieriShorts2", "webPageType": "WEB_PAGE_TYPE_SHORTS"}},
+                                  "reelWatchEndpoint": {"videoId": "ieriShorts2"}
+                                }},
+                                "overlayMetadata": {"primaryText": {"content": "Trucco di magia"}, "secondaryText": {"content": "12 visualizzazioni"}}
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "videoRenderer": {
+                          "videoId": "oggiVideo01",
+                          "title": {"runs": [{"text": "Lezione 3: graffe }; e virgolette \"doppie\""}]},
+                          "longBylineText": {"runs": [{"text": "Canale Cucina"}]},
+                          "lengthText": {"simpleText": "12:34"},
+                          "navigationEndpoint": {"watchEndpoint": {"videoId": "oggiVideo01"}}
+                        }
+                      }
+                    ],
+                    "trackingParams": "c3ludGhldGljLWllcmk="
+                  }
+                },
+                {
+                  "itemSectionRenderer": {
+                    "contents": [
+                      {
+                        "videoRenderer": {
+                          "videoId": "venerdiLive",
+                          "title": {"runs": [{"text": "Diretta: notizie"}]},
+                          "navigationEndpoint": {"watchEndpoint": {"videoId": "venerdiLive"}},
+                          "badges": [{"metadataBadgeRenderer": {"label": "IN DIRETTA", "style": "BADGE_STYLE_TYPE_LIVE_NOW"}}],
+                          "thumbnailOverlays": [{"thumbnailOverlayTimeStatusRenderer": {"text": {"runs": [{"text": "IN DIRETTA"}]}, "style": "LIVE"}}]
+                        }
+                      },
+                      {
+                        "reelShelfRenderer": {
+                          "title": {"runs": [{"text": "Shorts"}]},
+                          "items": [
+                            {
+                              "shortsLockupViewModel": {
+                                "entityId": "shorts-shelf-item-venerdiShrt",
+                                "onTap": {"innertubeCommand": {"reelWatchEndpoint": {"videoId": "venerdiShrt"}}},
+                                "overlayMetadata": {"primaryText": {"content": "Short del venerdì"}}
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "trackingParams": "c3ludGhldGljLXZlbmVyZGk=",
+                    "header": {"itemSectionHeaderRenderer": {"title": {"runs": [{"text": "venerdì"}]}}}
+                  }
+                },
+                {
+                  "itemSectionRenderer": {
+                    "contents": [
+                      {
+                        "videoRenderer": {
+                          "videoId": "nov24Video1",
+                          "title": {"runs": [{"text": "Corso di chitarra – "}, {"text": "lezione 1"}]},
+                          "longBylineText": {"runs": [{"text": "Musica Facile"}]},
+                          "lengthText": {"simpleText": "8:05"},
+                          "navigationEndpoint": {"watchEndpoint": {"videoId": "nov24Video1"}}
+                        }
+                      },
+                      {
+                        "lockupViewModel": {
+                          "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailOverlayBadgeViewModel": {"thumbnailBadges": [{"thumbnailBadgeViewModel": {"text": "1:00:00"}}]}}]}},
+                          "metadata": {"lockupMetadataViewModel": {
+                            "title": {"content": "Storia di Roma"},
+                            "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [{"text": {"content": "Storia Viva"}}]}]}},
+                            "menuButton": {"buttonViewModel": {"onTap": {"innertubeCommand": {"showDialogCommand": {"panelLoadingStrategy": {"inlineContent": {"dialogViewModel": {
+                              "header": {"dialogHeaderViewModel": {"headline": {"content": "Oggi"}}},
+                              "content": {"addToPlaylistViewModel": {"videoId": "nov24Lockup", "title": {"content": "Salva il video in..."}}}
+                            }}}}}}}}
+                          }},
+                          "contentId": "nov24Lockup",
+                          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO"
+                        }
+                      }
+                    ],
+                    "trackingParams": "c3ludGhldGljLTI0bm92",
+                    "header": {"itemSectionHeaderRenderer": {"title": {"runs": [{"text": "24 nov"}]}}}
+                  }
+                },
+                {
+                  "continuationItemRenderer": {
+                    "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+                    "continuationEndpoint": {"continuationCommand": {"token": "synthetic", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}}
+                  }
+                }
+              ],
+              "trackingParams": "c3ludGhldGljLWxpc3Q="
+            }
+          }
+        }
+      }],
+      "secondaryContents": {
+        "browseFeedActionsRenderer": {
+          "contents": [
+            {"searchBoxRenderer": {"placeholderText": {"runs": [{"text": "Cerca nella cronologia"}]}}},
+            {"buttonRenderer": {"text": {"runs": [{"text": "Cancella tutta la cronologia di visualizzazione"}]}}}
+          ]
+        }
+      }
+    }
+  },
+  "header": {"pageHeaderRenderer": {"pageTitle": "Cronologia", "content": {"pageHeaderViewModel": {"title": {"dynamicTextViewModel": {"text": {"content": "Cronologia"}}}}}}},
+  "trackingParams": "c3ludGhldGljLXBhZ2U=",
+  "topbar": {"desktopTopbarRenderer": {"logo": {"topbarLogoRenderer": {"iconImage": {"iconType": "YOUTUBE_LOGO"}, "endpoint": {"browseEndpoint": {"browseId": "FEwhat_to_watch"}}}}}}
+};</script>
+<script nonce="synthetic">if (window.ytcfg) { window.ytcfg.HL = "it"; }</script>
+</body>
+</html>
