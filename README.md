@@ -94,6 +94,7 @@ popup/
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
   categories.js        the categories of spec B4, their fixed colours and default classification rules
+  explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
@@ -111,6 +112,7 @@ tests/
   categories-model.test.js  unit tests for dashboard/categories-model.js
   popup-model.test.js  unit tests for popup/popup-model.js
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
+  explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -341,6 +343,31 @@ computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
 category has one fixed colour, defaulting to `shared/categories.js` (with any custom
 colours/categories stored in `meta.categories`), the same in every dashboard view and in
 both schemes.
+
+## Explore engine
+
+`shared/explore.js` is the in-memory search behind the "Esplora" view (spec B5); the view
+itself comes in M5.2. `filterSessions(sessions, filters, { now })` applies every filter that
+is set (unset filters are null, see `defaultFilters()`):
+
+- text: each word must appear, case-insensitive, in the title, URL, domain, YouTube channel
+  or search query;
+- dates: a period relative to `now` (`oggi`, `ieri`, `7giorni`, `30giorni`, today
+  included) or a custom inclusive `from` / `to` day range; `resolveDateRange` gives the
+  days to load;
+- device, type (`pagina`, `video`, `short`, `ricerca`), category, site (its subdomains
+  match too), channel (case-insensitive);
+- hour range: the local hour the session starts in, end excluded, wrapping past midnight
+  (`22`–`2`); sessions known only to the day (`timePrecision: 'day'`) never match it;
+- minimum duration in seconds.
+
+`groupSessions` groups by `nessuno`, `sito`, `canale`, `giorno` or `categoria`, longest
+group first; `totalsOf` and every group's `totalSec` count time that overlapping sessions
+of one device share only once (a background video next to the page in front), like the
+daily summary. `sortSessions` sorts sessions or groups by `data`, `durata` or `nome`.
+`filtersToHash` / `filtersFromHash` write and read `esplora?q=...&tipo=...` (parameters
+`q`, `periodo`, `dal`, `al`, `dispositivo`, `tipo`, `categoria`, `sito`, `canale`,
+`dalle`, `alle`, `durata`), dropping values that are not valid.
 
 ## Popup
 
