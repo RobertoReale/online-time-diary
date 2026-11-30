@@ -1,0 +1,46 @@
+[{
+  "header": "YouTube",
+  "title": "Hai guardato Video inventato sulle teiere",
+  "titleUrl": "https://www.youtube.com/watch?v=fakeVid0001",
+  "subtitles": [{
+    "name": "Canale inventato uno",
+    "url": "https://www.youtube.com/channel/UCfakechannel0001"
+  }],
+  "time": "2026-11-29T21:15:03.123Z",
+  "products": ["YouTube"],
+  "activityControls": ["Cronologia visualizzazioni di YouTube"]
+},{
+  "header": "YouTube",
+  "title": "Hai guardato Prodotto inventato sponsorizzato",
+  "titleUrl": "https://www.youtube.com/watch?v=fakeAd00001",
+  "time": "2026-11-29T21:10:00.000Z",
+  "products": ["YouTube"],
+  "details": [{
+    "name": "Da Google Ads"
+  }],
+  "activityControls": ["Attività web e app", "Cronologia visualizzazioni di YouTube", "Cronologia delle ricerche di YouTube"]
+},{
+  "header": "YouTube",
+  "title": "Hai guardato un video che è stato rimosso",
+  "time": "2026-11-28T18:00:00.000Z",
+  "products": ["YouTube"],
+  "activityControls": ["Cronologia visualizzazioni di YouTube"]
+},{
+  "header": "YouTube Music",
+  "title": "Hai guardato Canzone inventata",
+  "titleUrl": "https://music.youtube.com/watch?v=fakeSong001",
+  "subtitles": [{
+    "name": "Gruppo inventato - Topic",
+    "url": "https://www.youtube.com/channel/UCfakechannel0002"
+  }],
+  "time": "2026-11-28T09:30:45.500Z",
+  "products": ["YouTube"],
+  "activityControls": ["Cronologia visualizzazioni di YouTube"]
+},{
+  "header": "YouTube",
+  "title": "https://www.youtube.com/watch?v=fakeVid0002",
+  "titleUrl": "https://www.youtube.com/watch?v=fakeVid0002",
+  "time": "2026-11-27T07:05:00.000Z",
+  "products": ["YouTube"],
+  "activityControls": ["Cronologia visualizzazioni di YouTube"]
+}]
