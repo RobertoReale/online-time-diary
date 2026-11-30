@@ -28,6 +28,10 @@
       <div class="view-head">
         <h2 id="oggi-title">Oggi</h2>
         <span id="today-date" class="muted"></span>
+        <label class="estimates-toggle">
+          <input type="checkbox" id="today-include-estimates" class="include-estimates" checked>
+          includi stime
+        </label>
         <span id="today-status" class="muted status" role="status"></span>
       </div>
 
@@ -35,6 +39,7 @@
         <div class="stat">
           <span class="stat-label">Tempo totale</span>
           <span class="stat-value" id="stat-total">–</span>
+          <span class="stat-note muted" id="stat-estimated" hidden></span>
         </div>
         <div class="stat">
           <span class="stat-label">PC / telefono</span>
@@ -52,6 +57,7 @@
 
       <section class="card" aria-labelledby="timeline-title">
         <h3 id="timeline-title">Le 24 ore</h3>
+        <p class="muted section-hint estimates-hint"><span class="hatch-swatch" aria-hidden="true"></span> Tratteggiato: tempo stimato (dati del telefono).</p>
         <div class="timeline" id="timeline">
           <span class="lane-label">PC</span>
           <div class="lane-track" data-lane="pc"></div>
@@ -157,6 +163,10 @@
             <button type="button" id="period-next" aria-label="Periodo successivo">Successivo ›</button>
           </div>
         </div>
+        <label class="estimates-toggle">
+          <input type="checkbox" id="period-include-estimates" class="include-estimates" checked>
+          includi stime
+        </label>
         <span id="period-status" class="muted status" role="status"></span>
       </div>
 
@@ -181,6 +191,7 @@
 
       <section class="card" aria-labelledby="period-categories-title">
         <h3 id="period-categories-title">Tempo per giorno e categoria</h3>
+        <p class="muted section-hint estimates-hint"><span class="hatch-swatch" aria-hidden="true"></span> Tratteggiato: tempo stimato (dati del telefono).</p>
         <div class="chart-box period-chart-box" id="period-category-chart-box">
           <canvas id="period-category-chart" aria-label="Tempo per giorno e categoria" role="img"></canvas>
         </div>
@@ -483,9 +494,18 @@
       <h2 id="diario-title">Diario</h2>
       <p class="coming">In arrivo</p>
     </section>
-    <section class="view" data-view="impostazioni" aria-labelledby="impostazioni-title" hidden>
-      <h2 id="impostazioni-title">Impostazioni</h2>
-      <p class="coming">In arrivo</p>
+    <section class="view" id="view-impostazioni" data-view="impostazioni" aria-labelledby="impostazioni-title" hidden>
+      <div class="view-head">
+        <h2 id="impostazioni-title">Impostazioni</h2>
+        <span id="settings-status" class="muted status" role="status"></span>
+      </div>
+
+      <section class="card" aria-labelledby="sync-title">
+        <h3 id="sync-title">Sincronizzazioni</h3>
+        <p class="muted section-hint">I dati del telefono arrivano tramite il tuo account Google. La loro durata è stimata.</p>
+        <div class="sync-sources" id="sync-sources"></div>
+        <p class="sync-note" id="sync-note"></p>
+      </section>
     </section>
   </main>
 </body>
