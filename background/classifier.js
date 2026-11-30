@@ -242,3 +242,156 @@ export function classify(session, rules = [], overrides = []) {
 
   return { category: DEFAULT_CATEGORY, categorySource: 'default' };
 }
+
+/** Number of sessions reclassified per block (spec B4, "Riclassificazione"). */
+export const RECLASSIFY_BATCH_SIZE = 500;
+
+/** Key in `meta` storing resumable reclassification progress. */
+export const RECLASSIFY_META_KEY = 'reclassifyProgress';
+
+/**
+ * Classifies `sessions` against `rules` and `overrides`, returning `{ key, changes }`
+ * updates (containing only `category` and `categorySource`) for sessions whose category or
+ * source changed, and the distinct `day` values of those changed sessions.
+ */
+export function reclassifySessionBlock(sessions, rules = [], overrides = []) {
+  const updates = [];
+  const touchedDays = new Set();
+  for (const session of sessions) {
+    const { category, categorySource } = classify(session, rules, overrides);
+    if (session.category !== category || session.categorySource !== categorySource) {
+      updates.push({ key: session.id, changes: { category, categorySource } });
+      if (session.day) touchedDays.add(session.day);
+    }
+  }
+  return { updates, touchedDays: [...touchedDays] };
+}
+
+/**
+ * Builds the `meta` progress record when `rules` or `overrides` change: restarts scanning
+ * from the first session (`lastId: null`) while preserving any `touchedDays` from an
+ * interrupted run so their summaries are still recomputed.
+ */
+export function mergeProgressOnReset(prevProgress) {
+  return {
+    phase: 'sessions',
+    lastId: null,
+    touchedDays: Array.isArray(prevProgress?.touchedDays) ? [...new Set(prevProgress.touchedDays)] : [],
+    generation: (Number.isInteger(prevProgress?.generation) ? prevProgress.generation : 0) + 1,
+  };
+}
+
+/**
+ * Computes the next `meta` progress record after processing `batch` of `batchSize`
+ * sessions (`touchedDays` are the days whose sessions changed in this batch). Returns
+ * null when reclassification is finished (no more sessions and no touched days).
+ */
+export function nextProgressAfterBatch(progress, batch, touchedDays, batchSize = RECLASSIFY_BATCH_SIZE) {
+  const mergedDays = [...new Set([...(progress?.touchedDays ?? []), ...touchedDays])];
+  if (batch.length < batchSize) {
+    if (mergedDays.length === 0) return null;
+    return {
+      phase: 'summaries',
+      lastId: null,
+      touchedDays: mergedDays,
+      generation: progress?.generation ?? 1,
+    };
+  }
+  return {
+    phase: 'sessions',
+    lastId: batch.at(-1).id,
+    touchedDays: mergedDays,
+    generation: progress?.generation ?? 1,
+  };
+}
+
+/**
+ * Executes one resumable reclassification step inside transaction adapter `tx`: either one
+ * block of up to `batchSize` sessions, or recomputing summaries for up to
+ * `summaryBatchSize` touched days. Returns `{ done, announcedDays }`.
+ */
+export async function stepReclassification(tx, batchSize = RECLASSIFY_BATCH_SIZE, summaryBatchSize = 50) {
+  const progress = await tx.getProgress();
+  if (!progress) return { done: true, announcedDays: [] };
+
+  if (progress.phase === 'sessions') {
+    const [batch, rules, overrides] = await Promise.all([
+      tx.readSessionBatch(progress.lastId, batchSize),
+      tx.readRules(),
+      tx.readOverrides(),
+    ]);
+    const { updates, touchedDays } = reclassifySessionBlock(batch, rules, overrides);
+    if (updates.length > 0) await tx.applySessionUpdates(updates);
+    const next = nextProgressAfterBatch(progress, batch, touchedDays, batchSize);
+    if (next) await tx.setProgress(next);
+    else await tx.clearProgress();
+    return { done: next === null, announcedDays: [] };
+  }
+
+  if (progress.phase === 'summaries') {
+    const days = Array.isArray(progress.touchedDays) ? progress.touchedDays : [];
+    const slice = days.slice(0, summaryBatchSize);
+    const remaining = days.slice(summaryBatchSize);
+    if (slice.length > 0) await tx.recomputeSummaries(slice);
+    if (remaining.length > 0) {
+      await tx.setProgress({ ...progress, touchedDays: remaining });
+      return { done: false, announcedDays: slice };
+    }
+    await tx.clearProgress();
+    return { done: true, announcedDays: slice };
+  }
+
+  await tx.clearProgress();
+  return { done: true, announcedDays: [] };
+}
+
+/**
+ * Coordinates resumable reclassification runs in blocks of `batchSize`. Serializes steps
+ * in one loop so a rule change arriving mid-run restarts from the first session without
+ * dropping days touched by earlier blocks.
+ */
+export function createReclassifier({ store, batchSize = RECLASSIFY_BATCH_SIZE }) {
+  let activeRun = null;
+  let rerun = false;
+
+  async function runLoop() {
+    do {
+      rerun = false;
+      while (true) {
+        const { done, announcedDays } = await store.step(batchSize);
+        if (announcedDays?.length) await store.announce?.(announcedDays);
+        if (done) break;
+      }
+    } while (rerun);
+  }
+
+  function ensureRunning() {
+    if (activeRun) {
+      rerun = true;
+      return activeRun;
+    }
+    activeRun = runLoop().finally(() => {
+      activeRun = null;
+    });
+    return activeRun;
+  }
+
+  return {
+    /** Starts or restarts reclassification after `rules` or `overrides` changed. */
+    async schedule() {
+      const started = await store.resetProgress();
+      if (!started && !activeRun) return undefined;
+      return ensureRunning();
+    },
+
+    /** Resumes an interrupted reclassification found in `meta` (no-op when idle). */
+    resume() {
+      return ensureRunning();
+    },
+
+    /** Resolves when any in-progress reclassification finishes. */
+    settled() {
+      return activeRun ?? Promise.resolve();
+    },
+  };
+}

@@ -226,6 +226,11 @@ matching rules (`domain` including subdomains, `urlPrefix`, `ytChannel`, case-in
 service worker applies it on every live session write and when oEmbed fills missing video
 metadata; `diarioDebug.seed` keeps seeded categories as given. On `runtime.onInstalled`,
 `shared/categories.js`'s `DEFAULT_RULES` are loaded into `rules` when the table is empty.
+Whenever `rules` or `overrides` change (detected via `background/db.js` hooks and
+notified to the service worker with `{ type: 'rules-changed' }`), the service worker
+reclassifies all sessions in blocks of 500, updating only `category` and `categorySource`,
+then recomputes the summaries of the days touched and announces them. Progress is kept in
+`meta.reclassifyProgress` so an interrupted run resumes when the service worker restarts.
 
 ## Daily summary
 
