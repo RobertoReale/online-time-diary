@@ -866,7 +866,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M3.4 Settimana / Mese view, YouTube included
 - [x] M3.5 Popup
 - [x] M4.1 Classifier engine
-- [ ] M4.2 Default rules
+- [x] M4.2 Default rules
 - [ ] M4.3 Reclassification of the past
 - [ ] M4.4 Categorie view
 - [ ] M5.1 Explore engine

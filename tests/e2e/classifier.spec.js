@@ -4,6 +4,7 @@
 
 import { test, expect, routeFixtures } from './harness.js';
 import { overrideKey } from '../../background/classifier.js';
+import { DEFAULT_RULES } from '../../shared/categories.js';
 
 const SITES = [
   { url: 'https://site-a.test/', file: 'site-a.html', domain: 'site-a.test' },
@@ -68,5 +69,41 @@ test('service worker classifies recorded sessions using rules and overrides', as
     'sviluppo e tecnologia': sessions[0].durationSec,
     studio: sessions[1].durationSec,
     'non classificato': sessions[2].durationSec,
+  });
+});
+
+function countRules() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('diario-attivita');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const idb = request.result;
+      const tx = idb.transaction(['rules'], 'readonly');
+      const countReq = tx.objectStore('rules').count();
+      countReq.onsuccess = () => resolve(countReq.result);
+      countReq.onerror = () => reject(countReq.error);
+      tx.oncomplete = () => idb.close();
+    };
+  });
+}
+
+test('install handler seeds default rules once and classifies stackoverflow.com', async ({
+  context,
+  serviceWorker,
+}) => {
+  await expect.poll(() => serviceWorker.evaluate(countRules)).toBe(DEFAULT_RULES.length);
+
+  await routeFixtures(context, { 'https://stackoverflow.com/questions/1': 'site-a.html' });
+  const page = await context.newPage();
+  await page.goto('https://stackoverflow.com/questions/1');
+  await page.waitForTimeout(4_000);
+  await serviceWorker.evaluate(() => self.diarioDebug.flush());
+
+  const sessions = await serviceWorker.evaluate(() => self.diarioDebug.allSessions());
+  expect(sessions).toHaveLength(1);
+  expect(sessions[0]).toMatchObject({
+    domain: 'stackoverflow.com',
+    category: 'sviluppo e tecnologia',
+    categorySource: 'rule',
   });
 });

@@ -91,7 +91,7 @@ popup/
   popup-model.js       pure: popup summary values, pause targets and status text
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
-  categories.js        the categories of spec B4 and their fixed colours
+  categories.js        the categories of spec B4, their fixed colours and default classification rules
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
@@ -107,7 +107,7 @@ tests/
   youtube-model.test.js  unit tests for dashboard/youtube-model.js
   period-model.test.js  unit tests for dashboard/period-model.js
   popup-model.test.js  unit tests for popup/popup-model.js
-  classifier.test.js   unit tests for background/classifier.js: rule types, subdomains, priority, overrides, YouTube order
+  classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -127,7 +127,7 @@ tests/
                            "Settimana / Mese": stacked bars, heatmap, summary backfill, YouTube comparison
     popup.spec.js          today's three numbers, pause buttons ("1 ora", "Fino a domani", "Riprendi"),
                            "II" badge, "Apri dashboard"
-    classifier.spec.js     service worker classifies recorded sessions against rules and overrides
+    classifier.spec.js     default rules seeded on install; service worker classifies recorded sessions against rules and overrides
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -224,7 +224,8 @@ matching rules (`domain` including subdomains, `urlPrefix`, `ytChannel`, case-in
 `keyword` `|`-list on the title) by highest `priority` (on YouTube: `ytChannel`, then
 `keyword`, then `urlPrefix`, then `domain`), falling back to `'non classificato'`. The
 service worker applies it on every live session write and when oEmbed fills missing video
-metadata; `diarioDebug.seed` keeps seeded categories as given.
+metadata; `diarioDebug.seed` keeps seeded categories as given. On `runtime.onInstalled`,
+`shared/categories.js`'s `DEFAULT_RULES` are loaded into `rules` when the table is empty.
 
 ## Daily summary
 
@@ -318,8 +319,7 @@ system setting (`prefers-color-scheme`), the charts included. What the views sho
 computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js` and
 `dashboard/period-model.js`, all tested in node. Each category has one fixed
 colour, defined once in `shared/categories.js`, the same in every view and in both
-schemes. That file holds only the names and colours of spec B4's categories for now; the
-classification rules come with M4.
+schemes, alongside the initial classification rules (`DEFAULT_RULES`).
 
 ## Popup
 
