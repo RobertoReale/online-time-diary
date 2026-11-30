@@ -76,6 +76,7 @@ background/
   tracker.js           tracker: Chrome events, alarm and yt-heartbeats → tab and video activities → session records
   yt-meta.js           oEmbed lookup (through a passed-in fetchImpl), metadata merge, ytSeen rows
   summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
+  journal.js           pure daily journal (buildJournal): one day as Markdown for an LLM
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
   yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
@@ -127,6 +128,7 @@ tests/
   yt-history-parser.test.js  unit tests for the parser in background/yt-history-sync.js, on the synthetic page
   yt-history-sync.test.js    unit tests for deduplication, estimates and the adapter of background/yt-history-sync.js
   yt-history-real.test.js    the parser on the owner's saved history page; skipped when that file is absent
+  journal.test.js      unit tests for background/journal.js: a fixed day against fixtures/journal-expected.md
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -156,6 +158,8 @@ tests/
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
+                       journal-expected.md is the journal of journal.test.js's fixed day (kept LF
+                       by .gitattributes, since the test compares it character for character);
                        private/ (git-ignored, never committed) holds the owner's real data, such as
                        the saved history page feed-history-real.html
 docs/spec-it.md        specification (Italian)
@@ -163,7 +167,7 @@ PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
-Later tasks add the rest of `background/` (sync modules, journal), the other
+Later tasks add the rest of `background/` (journal scheduling), the other
 views of the dashboard and the rest of `shared/`, following the spec's
 "Struttura delle cartelle".
 
@@ -391,6 +395,36 @@ worker when it is idle. A write inside the 5 s still updates the summary but sen
 message; pages refresh on their own every 30 s as a safety net (spec B5). With no
 extension page open nobody receives the message, which is normal.
 
+## Daily journal
+
+`background/journal.js` is pure: `buildJournal(day, sessions, summary)` returns the day's
+journal (spec B6) as Markdown, laid out as the spec's example. `summary` is the day's
+`computeDaySummary` result (computed from `sessions` when it is missing); sessions of other
+days are ignored. Nothing builds or stores journals yet: that is task M7.2.
+
+- **Heading and totals.** `# Diario <YYYY-MM-DD> (<weekday in Italian>)`, then "Totale
+  online" (the total, then each device with time), "Per categoria" (largest first) and
+  "YouTube" (videos with the Shorts among them, minutes watched, minutes in the
+  background), all from the summary. A device with an estimated session that day reads
+  `~X h YY (stimato)`.
+- **Timeline.** Page sessions of one device on the same site (domain), each starting less
+  than 2 minutes after the block before it ends, form one block:
+  `start–end · device · category · site (duration)`, the category being the one with the most
+  time in the block. Blocks under 1 minute are left out. Every video and every search has a
+  line of its own, whatever its length: a video measured on the PC reads
+  `"title" — channel · guardati W su T min` (seconds for a video under a minute, plus
+  "· in sottofondo" for background play), one without a measured watch time
+  `~HH:MM · ... (durata non misurata)`; a search reads `HH:MM · device · category · ricerca: "query"`.
+- **Estimates are always marked.** `~` before the time of a session whose start is
+  approximate, and before the range of a block whose end comes from an estimated duration;
+  "(stimato)" after an estimated duration; "ora non nota" when only the day is known (a past
+  day's phone video), and those lines come last.
+- **Ricerche** lists every search with its time (and the device when it is not the PC); the
+  same query searched again within 2 minutes is listed once. **Note** gives the first and
+  last activity of the summary. An empty section reads "- nessuna" / "- nessuna attività".
+- **Durations** follow the example: `N min` under an hour, `X h YY` from an hour on, the
+  total `X h YY min`; categories and devices always `X h YY` ("0 h 50"). Minutes are rounded.
+
 ## Dashboard
 
 `chrome-extension://<id>/dashboard/dashboard.html`, also opened by the popup's "Apri
@@ -609,6 +643,12 @@ included. Do not edit them by hand. To refresh one:
   (`Emulation.setFocusEmulationEnabled({ enabled: false })`), so it loses the focus when
   another page comes to the front; the "hidden" half of the rule is covered by the unit test
   of `computeMode`. In real Chrome both halves apply.
+
+- **A journal block never lists more than one site.** The spec's example has a line
+  `09:12–10:40 · PC · studio · docs.python.org, stackoverflow.com (1 h 28)`, but its rule,
+  repeated by the plan (task M7.1), merges only consecutive sessions on the same site; under
+  that rule two sites never share a block, so each gets its own line and moving back and
+  forth between two sites gives one line per visit longer than a minute. The rule was kept.
 
 - **The current activity is also copied to `chrome.storage.local`.** The spec keeps it in
   `chrome.storage.session` only, but Chrome empties that area when the browser closes and

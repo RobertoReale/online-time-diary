@@ -1,0 +1,2 @@
+# The journal fixture is compared character for character: keep it LF on every checkout.
+tests/fixtures/journal-expected.md text eol=lf
