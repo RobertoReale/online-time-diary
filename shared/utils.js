@@ -196,3 +196,25 @@ export function youtubeTitle(info) {
 export function newId() {
   return crypto.randomUUID();
 }
+
+/**
+ * A 64-bit hash of `text` as 16 lowercase hex digits: the same text gives the same hash
+ * on every run and every machine, so ids built from it are stable (PLAN.md invariant 9;
+ * the Takeout import's `takeout-<hash>` ids, task M9.3). Two 32-bit multiplicative hashes
+ * of the UTF-16 code units (the cyrb53 mix), mixed together at the end; 64 bits keep
+ * collisions unlikely among millions of records. Not a cryptographic hash.
+ */
+export function hashString(text) {
+  const value = String(text);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const hex = (n) => (n >>> 0).toString(16).padStart(8, '0');
+  return hex(h2) + hex(h1);
+}

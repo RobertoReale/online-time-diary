@@ -12,6 +12,7 @@ import {
   youtubePageInfo,
   youtubeTitle,
   newId,
+  hashString,
 } from '../shared/utils.js';
 
 // --- normalizeUrl ---------------------------------------------------------------------
@@ -213,4 +214,26 @@ test('newId returns distinct RFC 4122 v4 UUIDs', () => {
   const b = newId();
   assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.notEqual(a, b);
+});
+
+// --- hashString -----------------------------------------------------------------------
+
+test('hashString is stable: fixed inputs keep their fixed hashes (ids built from it never change)', () => {
+  // These values are part of the stored data: the Takeout import's ids are `takeout-<hash>`
+  // (PLAN.md task M9.3). Changing the function would duplicate every imported session.
+  assert.equal(hashString(''), '488bdcb81aee8d83');
+  assert.equal(hashString('a'), '501c2ba782c97901');
+  assert.equal(hashString('yt-watch|1764460800000|abc123DEF_-'), '102e42f99789d761');
+  assert.equal(hashString('search|1764460800000|google:caffè'), '1f69f10d32c9466b');
+});
+
+test('hashString gives 16 hex digits, the same for the same text and different for different texts', () => {
+  const key = 'page|1764460800000|https://example.com/a';
+  assert.match(hashString(key), /^[0-9a-f]{16}$/);
+  assert.equal(hashString(key), hashString(`${key}`));
+  assert.notEqual(hashString(key), hashString(`${key}b`));
+  assert.notEqual(hashString('ab'), hashString('ba'));
+  const hashes = new Set();
+  for (let i = 0; i < 20000; i++) hashes.add(hashString(`page|${1764460800000 + i}|https://example.com/${i}`));
+  assert.equal(hashes.size, 20000);
 });

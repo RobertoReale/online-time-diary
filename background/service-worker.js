@@ -15,7 +15,8 @@ import {
 } from './db.js';
 import { createTracker } from './tracker.js';
 import { createHistorySync } from './history-sync.js';
-import { LIVE_SOURCES, TRACKING_STARTED_META_KEY, createBackfill } from './backfill.js';
+import { BACKFILL_META_KEY, LIVE_SOURCES, TRACKING_STARTED_META_KEY, createBackfill } from './backfill.js';
+import { TAKEOUT_IMPORT_MESSAGE, TAKEOUT_PROGRESS_MESSAGE, createTakeoutImport } from './takeout-import.js';
 import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
@@ -123,9 +124,11 @@ async function privacySettings() {
  * (PLAN.md invariant 12): a blacklisted domain is dropped before anything (session, ytSeen
  * row, summary) is derived from it, a "solo dominio" one is stripped to its domain.
  * With `skipExisting`, a record whose id is already stored is left out, so an import never
- * overwrites recorded data (PLAN.md invariant 13). Resolves to the records written.
+ * overwrites recorded data (PLAN.md invariant 13). With `summaries: false` the summaries
+ * are neither recomputed nor announced: the Takeout import does that afterwards, in
+ * resumable blocks (PLAN.md phase M9). Resolves to the records written.
  */
-async function writeSessions(input, { ytSeen = false, classifySessions = false, skipExisting = false } = {}) {
+async function writeSessions(input, { ytSeen = false, classifySessions = false, skipExisting = false, summaries = true } = {}) {
   if (input.length === 0) return [];
   // Read before the transaction: Dexie ends a transaction that awaits anything else.
   const settings = await privacySettings();
@@ -150,10 +153,10 @@ async function writeSessions(input, { ytSeen = false, classifySessions = false, 
     await db.sessions.bulkPut(toWrite);
     const seen = ytSeen ? ytSeenEntries(toWrite) : [];
     if (seen.length > 0) await db.ytSeen.bulkPut(seen);
-    await refreshSummaries(days);
+    if (summaries) await refreshSummaries(days);
     return toWrite;
   });
-  if (written.length > 0) await announce(days);
+  if (summaries && written.length > 0) await announce(days);
   return written;
 }
 
@@ -311,6 +314,60 @@ const backfill = createBackfill({
 });
 backfill.resume().catch((error) => {
   console.error('Diario Attività: impossibile riprendere la lettura della cronologia di Chrome.', error);
+});
+
+/** How many keys one Dexie query is given at a time while the Takeout import reads. */
+const TAKEOUT_READ_CHUNK = 1000;
+
+/**
+ * The stored sessions a Takeout import can match (existingLookup in takeout-import.js):
+ * those with one of `ids`, those of one of `videoIds`, and those with a search that start
+ * between `searchFrom` and `searchTo`.
+ */
+async function takeoutExistingSessions({ ids, videoIds, searchFrom, searchTo }) {
+  const found = new Map();
+  const keep = (sessions) => {
+    for (const session of sessions) if (session) found.set(session.id, session);
+  };
+  for (let i = 0; i < ids.length; i += TAKEOUT_READ_CHUNK) {
+    keep(await db.sessions.bulkGet(ids.slice(i, i + TAKEOUT_READ_CHUNK)));
+  }
+  for (let i = 0; i < videoIds.length; i += TAKEOUT_READ_CHUNK) {
+    keep(await db.sessions.where('yt.videoId').anyOf(videoIds.slice(i, i + TAKEOUT_READ_CHUNK)).toArray());
+  }
+  if (Number.isFinite(searchFrom) && Number.isFinite(searchTo)) {
+    keep(await db.sessions.where('start').between(searchFrom, searchTo, true, true).filter((session) => session.search != null).toArray());
+  }
+  return [...found.values()];
+}
+
+// The Google Takeout import (spec A2, PLAN.md task M9.3), driven by the `takeout-import`
+// message of an extension page, which receives a `takeout-import-progress` message after
+// every step. New sessions go through the same filter and classifier as every write and
+// never replace a stored one; the summaries follow in resumable blocks, finished here when
+// the worker's stop interrupted them.
+const takeoutImport = createTakeoutImport({
+  store: {
+    getMeta,
+    setMeta,
+    trackingStartedAt: () => backfill.ensureTrackingStart(),
+    async backfillOldest() {
+      const oldest = (await getMeta(BACKFILL_META_KEY))?.oldest;
+      return Number.isFinite(oldest) ? oldest : null;
+    },
+    existingSessions: takeoutExistingSessions,
+    putNewSessions: (records) => writeSessions(records, { ytSeen: true, classifySessions: true, skipExisting: true, summaries: false }),
+    updateSessions: (updates) => db.transaction('rw', db.sessions, () => db.sessions.bulkUpdate(updates)),
+    recomputeSummaries: (days) => db.transaction('rw', db.sessions, db.summaries, () => refreshSummaries(days)),
+    announce,
+    progress(state) {
+      // Not awaited: with no extension page open nobody receives it, which is normal.
+      chrome.runtime.sendMessage({ type: TAKEOUT_PROGRESS_MESSAGE, ...state }).catch(() => {});
+    },
+  },
+});
+takeoutImport.resume().catch((error) => {
+  console.error('Diario Attività: impossibile completare l\'importazione da Google Takeout.', error);
 });
 
 // The request function of mode 1 of the YouTube history read (spec B3b), which lets through
@@ -514,7 +571,7 @@ self.diarioDebug = {
 };
 
 // Messages from extension pages (debug page's "Salva ora", the pause buttons of the popup
-// and of "Impostazioni", the deletion and retention of "Impostazioni"):
+// and of "Impostazioni", the deletion and retention of "Impostazioni", the Takeout import):
 // extension pages cannot reach self.diarioDebug or tracker directly, so they ask through
 // runtime messaging, which stays inside the extension.
 const DEBUG_FLUSH_MESSAGE = 'debug-flush';
@@ -581,6 +638,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message?.type === BACKUP_CHANGED_MESSAGE) {
     return answer(backupChanged(message), sendResponse);
+  }
+  if (message?.type === TAKEOUT_IMPORT_MESSAGE) {
+    return answer(takeoutImport.run(message.events), sendResponse);
   }
   if (message?.type === RULES_CHANGED_MESSAGE) {
     reclassifier.schedule().then(
