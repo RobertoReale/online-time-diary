@@ -1089,7 +1089,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M7.2 Scheduling, Diario view, copy and export
 - [x] M8.1 Blacklist, solo dominio list and the single write filter
 - [x] M8.2 Pause, retention and deletion
-- [ ] M8.3 Backup, import and reminder
+- [x] M8.3 Backup, import and reminder
 - [ ] M9.1 Backfill of this PC's Chrome history
 - [ ] M9.2 Takeout file detection and parsers
 - [ ] M9.3 Import engine: deduplication, durations, phone videos made exact

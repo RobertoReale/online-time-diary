@@ -25,6 +25,7 @@ import {
   WAKE_GAP_MS,
 } from './sessions.js';
 import { fillMeta, isMetaMissing, isVideoId, videoUrl } from './yt-meta.js';
+import { BACKUP_REMINDER_BADGE } from './backup.js';
 import { isIgnoredUrl, youtubePageInfo, youtubeTitle } from '../shared/utils.js';
 import { DEFAULT_PRIVACY_SETTINGS, normalizePrivacySettings, privacyRule } from '../shared/privacy.js';
 
@@ -40,13 +41,22 @@ export const IDLE_DETECTION_SEC = 60;
 /** Badge shown on the extension icon while recording is paused (spec B1, "Pausa"). */
 export const PAUSE_BADGE = 'II';
 
+/**
+ * The text of the icon's badge: "II" while recording is paused, the backup reminder when
+ * it is due (spec B7, "Backup"), nothing otherwise. The pause takes precedence.
+ */
+export function badgeText({ paused, backupDue }) {
+  if (paused) return PAUSE_BADGE;
+  return backupDue ? BACKUP_REMINDER_BADGE : '';
+}
+
 // chrome.storage keys. The session area holds the current activity, as the spec asks;
 // Chrome empties it when the browser closes or the extension is reloaded or updated, so
 // the activity is also copied to the local area, which lets runtime.onStartup and
 // onInstalled close an activity that was open when Chrome closed (README, "Differences
 // from the spec").
 const ACTIVITY_KEY = 'currentActivity';
-const PAUSE_BADGE_KEY = 'pauseBadgeShown';
+const BADGE_KEY = 'badgeShown';
 const IDLE_OVERRIDE_KEY = 'idleOverride';
 const VIDEOS_KEY = 'videoActivities';
 
@@ -266,7 +276,9 @@ export function reopenVideo(video, at) {
  * sessions of a video). `store.getSettings()`, when given, resolves to the privacy
  * settings of "Impostazioni" (shared/privacy.js), read again at every operation: the
  * minimum session length, `file://` and the blacklist; without it the tracker uses
- * `minSec` and the default settings. `now` is the clock. `lookupMeta(videoId)` resolves to
+ * `minSec` and the default settings. `store.getBackupDue(at)`, when given, resolves to
+ * true when the backup reminder is due (backup.js); the badge then shows it unless
+ * recording is paused. `now` is the clock. `lookupMeta(videoId)` resolves to
  * `{ title, channel, channelUrl }` or null: the oEmbed lookup (yt-meta.js).
  */
 export function createTracker({
@@ -392,11 +404,24 @@ export function createTracker({
     return paused;
   }
 
-  async function showPauseBadge(paused) {
-    const stored = await chrome.storage.session.get(PAUSE_BADGE_KEY);
-    if (Boolean(stored[PAUSE_BADGE_KEY]) === paused) return;
-    await chrome.action.setBadgeText({ text: paused ? PAUSE_BADGE : '' });
-    await chrome.storage.session.set({ [PAUSE_BADGE_KEY]: paused });
+  /** Whether the backup reminder is due; a failed read never stops the recording. */
+  async function backupDue(at) {
+    if (typeof store.getBackupDue !== 'function') return false;
+    try {
+      return Boolean(await store.getBackupDue(at));
+    } catch (error) {
+      console.error('Diario Attività: impossibile controllare la data dell\'ultimo backup.', error);
+      return false;
+    }
+  }
+
+  /** Shows the badge for the pause or the backup reminder, the pause first. */
+  async function showBadge(paused, at) {
+    const text = badgeText({ paused, backupDue: !paused && (await backupDue(at)) });
+    const stored = await chrome.storage.session.get(BADGE_KEY);
+    if ((stored[BADGE_KEY] ?? '') === text) return;
+    await chrome.action.setBadgeText({ text });
+    await chrome.storage.session.set({ [BADGE_KEY]: text });
   }
 
   /**
@@ -413,7 +438,7 @@ export function createTracker({
     let activity = woken.activity;
 
     const paused = await currentPause(at);
-    await showPauseBadge(Boolean(paused));
+    await showBadge(Boolean(paused), at);
     const wanted = paused ? null : await wantedActivity(activity, hints);
 
     if (activity && !(wanted && sameActivity(activity, wanted.data))) {

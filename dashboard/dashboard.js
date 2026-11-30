@@ -54,8 +54,18 @@ import {
   deletionConfirmText,
   deletionDoneText,
 } from './settings-model.js';
-import { PRIVACY_SETTINGS_KEY } from '../shared/privacy.js';
+import { PRIVACY_SETTINGS_KEY, applyPrivacy, normalizePrivacySettings } from '../shared/privacy.js';
 import { RETENTION_META_KEY } from '../background/retention.js';
+import {
+  LAST_BACKUP_META_KEY,
+  buildBackup,
+  backupFileName,
+  parseBackup,
+  rowsToAdd,
+  importDoneText,
+  backupReminderText,
+  lastBackupText,
+} from '../background/backup.js';
 import { activePause, pauseStatusText } from '../popup/popup-model.js';
 import {
   parsePeriod,
@@ -159,6 +169,7 @@ function showCurrentView() {
     if (link.dataset.view === view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  renderBackupState();
   if (view === 'oggi') refreshToday();
   else if (view === 'settimana') refreshPeriod();
   else if (view === 'esplora') refreshExplore();
@@ -2116,6 +2127,131 @@ byId('delete-range-form').addEventListener('submit', (event) => {
 
 byId('delete-all-btn').addEventListener('click', () => runDeletion('all', {}));
 
+// "Backup" (spec B7): the whole database to one JSON file and back. Both run here and not in
+// the service worker: the database can grow larger than a runtime message may carry, and
+// extension pages open the same database. Importing merges by primary key (the sessions'
+// `id`): a stored row is never replaced, so importing the same file twice adds nothing.
+
+/** The primary key of every table, by table name (`sessions: 'id'`, `summaries: 'day'`, ...). */
+const BACKUP_KEY_PATHS = Object.fromEntries(db.tables.map((table) => [table.name, table.schema.primKey.keyPath]));
+
+function loadBackupState() {
+  return db.transaction('r', db.meta, db.sessions, async () => {
+    const [lastBackupAt, oldest] = await Promise.all([getMeta(LAST_BACKUP_META_KEY), db.sessions.orderBy('start').first()]);
+    return { lastBackupAt, oldestSessionAt: oldest?.start };
+  });
+}
+
+/** The reminder line under the navigation bar and the last backup line of "Backup". */
+async function renderBackupState() {
+  try {
+    const state = await loadBackupState();
+    const text = backupReminderText(state, Date.now());
+    byId('backup-reminder-text').textContent = text ?? '';
+    byId('backup-reminder').hidden = text === null;
+    byId('backup-last').textContent = lastBackupText(state.lastBackupAt);
+  } catch (error) {
+    byId('backup-last').textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+/**
+ * Stores `meta.lastBackupAt` = `now` and reads every table, in one transaction, so the file
+ * holds the database as it is at that instant, the time of this backup included.
+ */
+function readWholeDatabase(now) {
+  return db.transaction('rw', db.tables, async () => {
+    await setMeta(LAST_BACKUP_META_KEY, now);
+    const rows = await Promise.all(db.tables.map((table) => table.toArray()));
+    return Object.fromEntries(db.tables.map((table, i) => [table.name, rows[i]]));
+  });
+}
+
+byId('backup-export').addEventListener('click', async () => {
+  const status = byId('backup-status');
+  const button = byId('backup-export');
+  button.disabled = true;
+  try {
+    const now = Date.now();
+    const tables = await readWholeDatabase(now);
+    const text = JSON.stringify(buildBackup(tables, { now, schemaVersion: db.verno }));
+    downloadText(text, 'application/json', backupFileName(now));
+    const sessions = tables.sessions.length;
+    status.textContent = `Backup esportato: ${sessions === 1 ? '1 sessione' : `${sessions} sessioni`} e tutto il resto del database.`;
+    // The service worker takes the reminder badge off now.
+    await chrome.runtime.sendMessage({ type: 'backup-changed' }).catch(() => {});
+  } catch (error) {
+    status.textContent = `Impossibile esportare il backup: ${error?.message ?? error}`;
+  } finally {
+    button.disabled = false;
+  }
+  renderBackupState();
+});
+
+/**
+ * Adds the rows of `tables` (a parsed backup) that are not stored yet, in one transaction.
+ * The sessions go through the privacy filter first, like every write (PLAN.md invariant 12);
+ * the summaries of the days that received sessions are then computed again from what is
+ * stored. Resolves to `{ added, present, days }`: rows added and rows already stored, by
+ * table, and those days.
+ */
+async function importBackup(tables) {
+  const stored = await chrome.storage.local.get(PRIVACY_SETTINGS_KEY);
+  const privacy = normalizePrivacySettings(stored[PRIVACY_SETTINGS_KEY]);
+  const fileTables = { ...tables, sessions: tables.sessions.map((session) => applyPrivacy(session, privacy)).filter(Boolean) };
+  return db.transaction('rw', db.tables, async () => {
+    const added = {};
+    const present = {};
+    let addedSessions = [];
+    for (const table of db.tables) {
+      const keyPath = BACKUP_KEY_PATHS[table.name];
+      const rows = fileTables[table.name] ?? [];
+      const keys = rows.map((row) => row[keyPath]);
+      const found = rows.length > 0 ? await table.bulkGet(keys) : [];
+      const storedKeys = new Set(keys.filter((_key, i) => found[i] !== undefined));
+      const toAdd = rowsToAdd(table.name, rows, keyPath, storedKeys);
+      if (toAdd.length > 0) await table.bulkAdd(toAdd);
+      added[table.name] = toAdd.length;
+      present[table.name] = rows.filter((row) => storedKeys.has(row[keyPath])).length;
+      if (table.name === 'sessions') addedSessions = toAdd;
+    }
+    const days = [...new Set(addedSessions.map((session) => session.day).filter((day) => typeof day === 'string'))].sort();
+    for (const day of days) {
+      await db.summaries.put(computeDaySummary(day, await db.sessions.where('day').equals(day).toArray()));
+    }
+    return { added, present, days };
+  });
+}
+
+byId('backup-import').addEventListener('click', () => byId('backup-file').click());
+
+byId('backup-file').addEventListener('change', async (event) => {
+  const input = event.target;
+  const file = input.files?.[0];
+  if (!file) return;
+  const status = byId('backup-status');
+  status.textContent = 'Importazione in corso…';
+  try {
+    const parsed = parseBackup(await file.text(), BACKUP_KEY_PATHS);
+    if (parsed.error) {
+      status.textContent = parsed.error;
+      return;
+    }
+    const result = await importBackup(parsed.tables);
+    // The service worker tells the other pages, classifies the sessions again with the rules
+    // now stored and updates the badge; the import is complete whatever it answers.
+    await chrome.runtime.sendMessage({ type: 'backup-changed', imported: true, days: result.days }).catch(() => {});
+    status.textContent = importDoneText(result);
+  } catch (error) {
+    status.textContent = `Impossibile importare il backup: ${error?.message ?? error}`;
+  } finally {
+    // The same file can be chosen again.
+    input.value = '';
+  }
+  refreshAfterDeletion();
+  renderBackupState();
+});
+
 // ---------------------------------------------------------------------------------------
 // "Diario" (spec B5, row "Diario"; B6, "Quando" and "Esportazione")
 
@@ -2302,9 +2438,11 @@ chrome.runtime.onMessage.addListener((message) => {
   refreshCategories();
   if (message.day === document.body.dataset.journalDay) refreshJournal();
   refreshSettings();
+  renderBackupState();
 });
 
 setInterval(() => {
+  renderBackupState();
   if (currentView() === 'oggi') refreshToday();
   else if (currentView() === 'settimana') refreshPeriod();
   else if (currentView() === 'esplora') refreshExplore();
