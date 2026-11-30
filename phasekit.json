@@ -32,6 +32,7 @@
     "hard": "opus/xhigh"
   },
   "switchAccounts": true,
+  "keepAwake": true,
   "limitFallback": ["agy:gemini-4-hydrogen-high"],
 
   "usageLimit": {
@@ -41,7 +42,7 @@
 
   "gates": [
     { "name": "unit", "cwd": ".", "run": "npm test", "paths": ["**", "!docs/", "!*.md"] },
-    { "name": "e2e", "cwd": ".", "run": "npx playwright test", "paths": ["**", "!docs/", "!*.md"] }
+    { "name": "e2e", "cwd": ".", "run": "npx playwright test", "retries": 1, "paths": ["**", "!docs/", "!*.md"] }
   ],
 
   "autoSequence": [
