@@ -1085,7 +1085,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M6.3 History sync (B3b) and deduplication
 - [x] M6.4 Estimates in the dashboard and sync status
 - [x] M6.5 DECISION GATE: validate the parser on the owner's real history page
-- [ ] M7.1 Journal generator
+- [x] M7.1 Journal generator
 - [ ] M7.2 Scheduling, Diario view, copy and export
 - [ ] M8.1 Blacklist, solo dominio list and the single write filter
 - [ ] M8.2 Pause, retention and deletion
