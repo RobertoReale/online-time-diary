@@ -239,9 +239,109 @@
       <h2 id="esplora-title">Esplora</h2>
       <p class="coming">In arrivo</p>
     </section>
-    <section class="view" data-view="categorie" aria-labelledby="categorie-title" hidden>
-      <h2 id="categorie-title">Categorie</h2>
-      <p class="coming">In arrivo</p>
+    <section class="view" id="view-categorie" data-view="categorie" aria-labelledby="categorie-title" hidden>
+      <div class="view-head">
+        <h2 id="categorie-title">Categorie</h2>
+        <span id="categories-status" class="muted status" role="status"></span>
+      </div>
+
+      <section class="card" aria-labelledby="queue-title">
+        <h3 id="queue-title">Da classificare</h3>
+        <p class="muted section-hint">Domini e canali non classificati, ordinati per tempo totale. Un clic su una categoria crea la correzione per tutto il dominio o il canale.</p>
+        <ul class="queue-list" id="unclassified-queue"></ul>
+        <p class="empty" id="queue-empty" hidden>Nessun dominio o canale da classificare.</p>
+      </section>
+
+      <div class="cards">
+        <section class="card" aria-labelledby="cat-colors-title">
+          <h3 id="cat-colors-title">Categorie e colori</h3>
+          <ul class="category-colors" id="category-colors"></ul>
+          <form class="inline-form" id="add-category-form">
+            <label class="field field-grow">
+              <span>Nuova categoria</span>
+              <input type="text" id="new-category-name" placeholder="es. ricerca" autocomplete="off" required>
+            </label>
+            <label class="field">
+              <span>Colore</span>
+              <input type="color" id="new-category-color" value="#3a86ff" aria-label="Colore nuova categoria">
+            </label>
+            <button type="submit" class="btn">Aggiungi categoria</button>
+          </form>
+          <p class="form-error" id="category-form-error" role="alert" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="overrides-title">
+          <h3 id="overrides-title">Correzioni manuali</h3>
+          <p class="muted section-hint">Le correzioni hanno la precedenza sulle regole automatiche.</p>
+          <div class="table-wrap">
+            <table class="overrides-table" id="overrides-table">
+              <thead>
+                <tr>
+                  <th>Tipo</th>
+                  <th>Valore</th>
+                  <th>Categoria</th>
+                  <th><span class="visually-hidden">Azioni</span></th>
+                </tr>
+              </thead>
+              <tbody id="overrides-list"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="overrides-empty" hidden>Nessuna correzione manuale salvata.</p>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="rules-title">
+        <div class="rules-head">
+          <h3 id="rules-title">Regole di classificazione</h3>
+          <span class="muted" id="rules-count"></span>
+          <label class="rules-search">
+            <span class="visually-hidden">Cerca regole</span>
+            <input type="search" id="rules-filter" placeholder="Cerca regola o categoria…" autocomplete="off">
+          </label>
+        </div>
+
+        <form class="rule-add-form" id="add-rule-form">
+          <label class="field">
+            <span>Tipo</span>
+            <select id="rule-type">
+              <option value="domain">Dominio</option>
+              <option value="urlPrefix">Prefisso URL</option>
+              <option value="ytChannel">Canale YouTube</option>
+              <option value="keyword">Parole chiave (titolo)</option>
+            </select>
+          </label>
+          <label class="field field-grow">
+            <span>Valore</span>
+            <input type="text" id="rule-value" placeholder="es. stackoverflow.com" autocomplete="off" required>
+          </label>
+          <label class="field">
+            <span>Categoria</span>
+            <select id="rule-category"></select>
+          </label>
+          <label class="field field-priority">
+            <span>Priorità</span>
+            <input type="number" id="rule-priority" value="10" step="1">
+          </label>
+          <button type="submit" class="btn">Aggiungi regola</button>
+        </form>
+        <p class="form-error" id="rule-form-error" role="alert" hidden></p>
+
+        <div class="table-wrap">
+          <table class="rules-table" id="rules-table">
+            <thead>
+              <tr>
+                <th>Tipo</th>
+                <th>Valore</th>
+                <th>Categoria</th>
+                <th>Priorità</th>
+                <th>Azioni</th>
+              </tr>
+            </thead>
+            <tbody id="rules-list"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="rules-empty" hidden>Nessuna regola trovata.</p>
+      </section>
     </section>
     <section class="view" data-view="diario" aria-labelledby="diario-title" hidden>
       <h2 id="diario-title">Diario</h2>

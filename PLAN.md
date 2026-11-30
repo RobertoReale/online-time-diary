@@ -868,7 +868,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M4.1 Classifier engine
 - [x] M4.2 Default rules
 - [x] M4.3 Reclassification of the past
-- [ ] M4.4 Categorie view
+- [x] M4.4 Categorie view
 - [ ] M5.1 Explore engine
 - [ ] M5.2 Esplora view and CSV/JSON export
 - [ ] M6.1 Synced Chrome visits (B3a)

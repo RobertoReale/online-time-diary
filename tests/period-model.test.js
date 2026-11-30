@@ -209,6 +209,8 @@ test('categoryStack orders categories largest-first with fixed colours and daily
       { category: 'social', color: categoryColor('social'), sec: [2000, 0] },
     ],
   });
+  const custom = new Map([['studio', '#abcdef']]);
+  assert.equal(categoryStack(days, summaries, custom).datasets[0].color, '#abcdef');
 });
 
 test('weekdayHourMap sums byHour into Monday..Sunday rows and tracks maxSec', () => {

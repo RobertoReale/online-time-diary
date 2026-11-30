@@ -1,10 +1,11 @@
-// Dashboard (spec B5): the navigation between the six views, "Oggi" and "Settimana / Mese".
-// It reads the database directly (extension pages share its origin with the service
-// worker), draws what the pure models compute, and redraws when the service worker
-// announces `{ type: 'data-changed', day }`, or every 30 s as a safety net. Nothing leaves
-// the browser.
+// Dashboard (spec B5): the navigation between the six views, "Oggi", "Settimana / Mese"
+// and "Categorie". It reads the database directly (extension pages share its origin with
+// the service worker), draws what the pure models compute, and redraws when the service
+// worker announces `{ type: 'data-changed', day }`, or every 30 s as a safety net.
+// Nothing leaves the browser.
 
-import { db } from '../background/db.js';
+import { db, getMeta, setMeta, putRule, deleteRule, putOverride, deleteOverride } from '../background/db.js';
+import { RECLASSIFY_META_KEY } from '../background/classifier.js';
 import { computeDaySummary } from '../background/summary.js';
 import { localDay } from '../shared/utils.js';
 import {
@@ -46,6 +47,22 @@ import {
   comparisonLines,
   missingSummaryDays,
 } from './period-model.js';
+import {
+  CATEGORIES_META_KEY,
+  RULE_TYPES,
+  assignableCategories,
+  buildColorMap,
+  filterRules,
+  resolveCategories,
+  resolveCategoryColor,
+  ruleTypeLabel,
+  serializeCategoriesMeta,
+  sortOverrides,
+  sortRules,
+  unclassifiedQueue,
+  validateNewCategory,
+  validateRuleInput,
+} from './categories-model.js';
 
 /** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
 const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
@@ -89,6 +106,7 @@ function showCurrentView() {
   }
   if (view === 'oggi') refreshToday();
   else if (view === 'settimana') refreshPeriod();
+  else if (view === 'categorie') refreshCategories();
 }
 
 function renderDevicesValue(node, pcSec, phoneSec) {
@@ -116,10 +134,16 @@ function updatedStatusText() {
  * before that has none, and gets it computed here.
  */
 function loadDay(day) {
-  return db.transaction('r', db.sessions, db.summaries, async () => {
-    const sessions = await db.sessions.where('day').equals(day).toArray();
-    const stored = await db.summaries.get(day);
-    return { sessions, summary: stored ?? computeDaySummary(day, sessions) };
+  return db.transaction('r', db.sessions, db.summaries, db.meta, db.rules, db.overrides, async () => {
+    const [sessions, stored, storedCategories, rules, overrides] = await Promise.all([
+      db.sessions.where('day').equals(day).toArray(),
+      db.summaries.get(day),
+      getMeta(CATEGORIES_META_KEY),
+      db.rules.toArray(),
+      db.overrides.toArray(),
+    ]);
+    const colorMap = buildColorMap(resolveCategories(storedCategories, rules, overrides));
+    return { sessions, summary: stored ?? computeDaySummary(day, sessions), colorMap };
   });
 }
 
@@ -138,9 +162,9 @@ function renderStats(summary) {
   videos.dataset.count = String(stats.videos.count);
 }
 
-function renderTimeline(day, sessions) {
+function renderTimeline(day, sessions, colorMap) {
   const ticks = hourTicks(day);
-  const blocks = timelineBlocks(day, sessions);
+  const blocks = timelineBlocks(day, sessions, colorMap);
   for (const track of document.querySelectorAll('.lane-track')) {
     const lines = ticks.slice(1, -1).map((tick) => {
       const line = element('div', { className: 'tick' });
@@ -193,8 +217,8 @@ function applyChartTheme(chart) {
 }
 
 /** The bars by category, with Chart.js (vendored, global `Chart`); minutes on the axis. */
-function renderCategoryChart(summary) {
-  chartBars = categoryBars(summary);
+function renderCategoryChart(summary, colorMap) {
+  chartBars = categoryBars(summary, colorMap);
   const box = byId('category-chart-box');
   box.hidden = chartBars.length === 0;
   byId('category-empty').hidden = chartBars.length > 0;
@@ -401,8 +425,8 @@ function renderYoutube(day, sessions) {
   renderHourChart(day, sessions);
 }
 
-function renderSessionList(day, sessions) {
-  const rows = sessionRows(day, sessions);
+function renderSessionList(day, sessions, colorMap) {
+  const rows = sessionRows(day, sessions, colorMap);
   const body = byId('session-list');
   if (rows.length === 0) {
     const tr = element('tr');
@@ -439,7 +463,7 @@ async function renderToday() {
   const day = localDay(Date.now());
   const status = byId('today-status');
   try {
-    const { sessions, summary } = await loadDay(day);
+    const { sessions, summary, colorMap } = await loadDay(day);
     byId('today-date').textContent = new Date(dayBounds(day).start).toLocaleDateString('it-IT', {
       weekday: 'long',
       day: 'numeric',
@@ -447,11 +471,11 @@ async function renderToday() {
       year: 'numeric',
     });
     renderStats(summary);
-    renderTimeline(day, sessions);
-    renderCategoryChart(summary);
+    renderTimeline(day, sessions, colorMap);
+    renderCategoryChart(summary, colorMap);
     renderRankings(day, summary, sessions);
     renderYoutube(day, sessions);
-    renderSessionList(day, sessions);
+    renderSessionList(day, sessions, colorMap);
     document.body.dataset.day = day;
     status.textContent = updatedStatusText();
   } catch (error) {
@@ -514,7 +538,7 @@ function navigatePeriod(period) {
 function loadPeriod(period, previous, today) {
   const compared = comparedDays(period, previous, today);
   const allElapsed = elapsedDays([...previous.days, ...period.days], today);
-  return db.transaction('rw', db.sessions, db.summaries, async () => {
+  return db.transaction('rw', db.sessions, db.summaries, db.meta, db.rules, db.overrides, async () => {
     const summaries = new Map();
     if (allElapsed.length > 0) {
       const stored = await db.summaries.bulkGet(allElapsed);
@@ -524,7 +548,12 @@ function loadPeriod(period, previous, today) {
     }
     const missing = missingSummaryDays(allElapsed, summaries, today);
     const sessionDays = [...new Set([...missing, ...compared.current, ...compared.previous])];
-    const sessions = sessionDays.length > 0 ? await db.sessions.where('day').anyOf(sessionDays).toArray() : [];
+    const [sessions, storedCategories, rules, overrides] = await Promise.all([
+      sessionDays.length > 0 ? db.sessions.where('day').anyOf(sessionDays).toArray() : [],
+      getMeta(CATEGORIES_META_KEY),
+      db.rules.toArray(),
+      db.overrides.toArray(),
+    ]);
     if (missing.length > 0) {
       const byDay = new Map(missing.map((day) => [day, []]));
       for (const s of sessions) byDay.get(s.day)?.push(s);
@@ -536,7 +565,8 @@ function loadPeriod(period, previous, today) {
       }
       if (toStore.length > 0) await db.summaries.bulkPut(toStore);
     }
-    return { summaries, sessions, compared };
+    const colorMap = buildColorMap(resolveCategories(storedCategories, rules, overrides));
+    return { summaries, sessions, compared, colorMap };
   });
 }
 
@@ -563,8 +593,8 @@ function renderPeriodStats(totals) {
   bg.dataset.minutes = String(bgMinutes);
 }
 
-function renderPeriodCategoryChart(period, summaries) {
-  periodStackData = categoryStack(period.days, summaries);
+function renderPeriodCategoryChart(period, summaries, colorMap) {
+  periodStackData = categoryStack(period.days, summaries, colorMap);
   const empty = periodStackData.datasets.length === 0;
   byId('period-category-chart-box').hidden = empty;
   byId('period-category-empty').hidden = !empty;
@@ -762,13 +792,13 @@ async function renderPeriod() {
   renderPeriodControls(period, today);
   const status = byId('period-status');
   try {
-    const { summaries, sessions, compared } = await loadPeriod(period, previous, today);
+    const { summaries, sessions, compared, colorMap } = await loadPeriod(period, previous, today);
     const periodTotalsAll = periodTotals(elapsedDays(period.days, today), summaries);
     const currentComparedTotals = periodTotals(compared.current, summaries);
     const previousComparedTotals = periodTotals(compared.previous, summaries);
 
     renderPeriodStats(periodTotalsAll);
-    renderPeriodCategoryChart(period, summaries);
+    renderPeriodCategoryChart(period, summaries, colorMap);
     renderPeriodComparison(period, compared, currentComparedTotals, previousComparedTotals);
     renderHeatmap(period, summaries);
     renderPeriodYoutube(
@@ -817,6 +847,486 @@ byId('period-current').addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------------------
+// "Categorie" (spec B4 "Coda 'da classificare'" and B5 row "Categorie")
+
+let categoriesSnapshot = [];
+let rulesSnapshot = [];
+let colorMapSnapshot = new Map();
+let editingRuleId = null;
+
+function setFormError(id, message) {
+  const node = byId(id);
+  node.textContent = message || '';
+  node.hidden = !message;
+}
+
+function buildSelectOptions(select, options, selectedValue) {
+  select.replaceChildren(
+    ...options.map(({ value, label }) => {
+      const opt = element('option', { text: label });
+      opt.value = value;
+      return opt;
+    }),
+  );
+  if (selectedValue && options.some((o) => o.value === selectedValue)) {
+    select.value = selectedValue;
+  }
+}
+
+function categoryOptionsForSelect(categories, includeExtra) {
+  const list = assignableCategories(categories).map((c) => ({ value: c.name, label: c.name }));
+  if (includeExtra && !list.some((o) => o.value === includeExtra)) {
+    list.push({ value: includeExtra, label: includeExtra });
+  }
+  return list;
+}
+
+function loadCategoriesData() {
+  return db.transaction('r', db.sessions, db.rules, db.overrides, db.meta, async () => {
+    const [sessions, rules, overrides, storedCategories] = await Promise.all([
+      db.sessions.toArray(),
+      db.rules.toArray(),
+      db.overrides.toArray(),
+      getMeta(CATEGORIES_META_KEY),
+    ]);
+    return { sessions, rules, overrides, storedCategories };
+  });
+}
+
+function renderQueue(queue, assignable) {
+  const list = byId('unclassified-queue');
+  const empty = byId('queue-empty');
+  empty.hidden = queue.length > 0;
+  list.hidden = queue.length === 0;
+  if (queue.length === 0) {
+    list.replaceChildren();
+    return;
+  }
+  list.replaceChildren(
+    ...queue.map((item) => {
+      const li = element('li', { className: 'queue-item' });
+      li.dataset.kind = item.kind;
+      li.dataset.value = item.value;
+      li.dataset.key = item.overrideKey;
+
+      const head = element('div', { className: 'queue-item-head' });
+      head.append(
+        element('span', { className: 'tag', text: item.kind === 'channel' ? 'Canale YouTube' : 'Dominio' }),
+        element('span', { className: 'queue-target', text: item.value }),
+      );
+      if (item.sampleTitle) {
+        head.append(element('span', { className: 'queue-sample', text: item.sampleTitle, title: item.sampleTitle }));
+      }
+      const sessionsText = item.sessionCount === 1 ? '1 sessione' : `${item.sessionCount} sessioni`;
+      head.append(element('span', { className: 'queue-time', text: `${formatDuration(item.totalSec)} · ${sessionsText}` }));
+
+      const actions = element('div', { className: 'queue-actions' });
+      for (const cat of assignable) {
+        const btn = element('button', { className: 'cat-chip' });
+        btn.type = 'button';
+        btn.dataset.action = 'classify';
+        btn.dataset.key = item.overrideKey;
+        btn.dataset.category = cat.name;
+        btn.dataset.label = item.value;
+        const swatch = element('span', { className: 'swatch' });
+        swatch.style.background = cat.color;
+        btn.append(swatch, cat.name);
+        actions.append(btn);
+      }
+
+      li.append(head, actions);
+      return li;
+    }),
+  );
+}
+
+function renderCategoryColors(categories) {
+  const list = byId('category-colors');
+  list.replaceChildren(
+    ...categories.map((cat) => {
+      const li = element('li', { className: 'category-color-row' });
+      li.dataset.category = cat.name;
+
+      const picker = document.createElement('input');
+      picker.type = 'color';
+      picker.value = cat.color;
+      picker.dataset.action = 'category-color';
+      picker.dataset.category = cat.name;
+      picker.setAttribute('aria-label', `Colore per ${cat.name}`);
+
+      const name = element('span', { className: 'category-color-name', text: cat.name });
+      li.append(picker, name);
+
+      if (cat.isDefault && cat.color !== cat.defaultColor) {
+        const reset = element('button', { className: 'btn', text: 'Predefinito' });
+        reset.type = 'button';
+        reset.dataset.action = 'reset-category-color';
+        reset.dataset.category = cat.name;
+        li.append(reset);
+      } else if (!cat.isDefault) {
+        const del = element('button', { className: 'btn btn-danger', text: 'Elimina' });
+        del.type = 'button';
+        del.dataset.action = 'delete-category';
+        del.dataset.category = cat.name;
+        li.append(del);
+      }
+      return li;
+    }),
+  );
+
+  const select = byId('rule-category');
+  buildSelectOptions(select, categoryOptionsForSelect(categories), select.value);
+}
+
+function renderOverrides(overrides, categories, colorMap) {
+  const rows = sortOverrides(overrides);
+  const table = byId('overrides-table');
+  const empty = byId('overrides-empty');
+  table.hidden = rows.length === 0;
+  empty.hidden = rows.length > 0;
+  if (rows.length === 0) {
+    byId('overrides-list').replaceChildren();
+    return;
+  }
+  byId('overrides-list').replaceChildren(
+    ...rows.map((entry) => {
+      const tr = element('tr');
+      tr.dataset.key = entry.key;
+
+      const catCell = element('td');
+      const swatch = element('span', { className: 'swatch' });
+      swatch.style.background = resolveCategoryColor(entry.category, colorMap);
+      const select = document.createElement('select');
+      select.dataset.action = 'override-category';
+      select.dataset.key = entry.key;
+      select.setAttribute('aria-label', `Categoria per ${entry.value}`);
+      buildSelectOptions(select, categoryOptionsForSelect(categories, entry.category), entry.category);
+      catCell.append(swatch, select);
+
+      const actionCell = element('td');
+      const del = element('button', { className: 'btn btn-danger', text: 'Rimuovi' });
+      del.type = 'button';
+      del.dataset.action = 'delete-override';
+      del.dataset.key = entry.key;
+      actionCell.append(del);
+
+      tr.append(
+        element('td', { text: entry.kindLabel }),
+        element('td', { className: 'value-cell', text: entry.value }),
+        catCell,
+        actionCell,
+      );
+      return tr;
+    }),
+  );
+}
+
+function renderRulesTable(rules, categories, colorMap) {
+  const sorted = sortRules(rules);
+  const query = byId('rules-filter').value;
+  const filtered = filterRules(sorted, query);
+  byId('rules-count').textContent =
+    filtered.length === sorted.length ? `${sorted.length} regole` : `${filtered.length} di ${sorted.length} regole`;
+
+  const table = byId('rules-table');
+  const empty = byId('rules-empty');
+  table.hidden = filtered.length === 0;
+  empty.hidden = filtered.length > 0;
+  const body = byId('rules-list');
+  if (filtered.length === 0) {
+    body.replaceChildren();
+    return;
+  }
+
+  body.replaceChildren(
+    ...filtered.map((rule) => {
+      const tr = element('tr');
+      tr.dataset.ruleId = String(rule.id);
+
+      if (rule.id === editingRuleId) {
+        const typeSelect = document.createElement('select');
+        typeSelect.dataset.field = 'type';
+        typeSelect.setAttribute('aria-label', 'Tipo regola');
+        buildSelectOptions(
+          typeSelect,
+          RULE_TYPES.map((t) => ({ value: t.value, label: t.label })),
+          rule.type,
+        );
+
+        const valueInput = document.createElement('input');
+        valueInput.type = 'text';
+        valueInput.value = rule.value ?? '';
+        valueInput.dataset.field = 'value';
+        valueInput.setAttribute('aria-label', 'Valore regola');
+
+        const catSelect = document.createElement('select');
+        catSelect.dataset.field = 'category';
+        catSelect.setAttribute('aria-label', 'Categoria regola');
+        buildSelectOptions(catSelect, categoryOptionsForSelect(categories, rule.category), rule.category);
+
+        const priorityInput = document.createElement('input');
+        priorityInput.type = 'number';
+        priorityInput.step = '1';
+        priorityInput.value = String(rule.priority ?? 0);
+        priorityInput.dataset.field = 'priority';
+        priorityInput.setAttribute('aria-label', 'Priorità regola');
+
+        const actions = element('td');
+        const wrap = element('div', { className: 'row-actions' });
+        const save = element('button', { className: 'btn btn-primary', text: 'Salva' });
+        save.type = 'button';
+        save.dataset.action = 'save-rule';
+        save.dataset.id = String(rule.id);
+        const cancel = element('button', { className: 'btn', text: 'Annulla' });
+        cancel.type = 'button';
+        cancel.dataset.action = 'cancel-rule';
+        wrap.append(save, cancel);
+        actions.append(wrap);
+
+        const tdType = element('td');
+        tdType.append(typeSelect);
+        const tdValue = element('td');
+        tdValue.append(valueInput);
+        const tdCat = element('td');
+        tdCat.append(catSelect);
+        const tdPri = element('td');
+        tdPri.append(priorityInput);
+        tr.append(tdType, tdValue, tdCat, tdPri, actions);
+        return tr;
+      }
+
+      const catCell = element('td');
+      const swatch = element('span', { className: 'swatch' });
+      swatch.style.background = resolveCategoryColor(rule.category, colorMap);
+      catCell.append(swatch, rule.category);
+
+      const actions = element('td');
+      const wrap = element('div', { className: 'row-actions' });
+      const edit = element('button', { className: 'btn', text: 'Modifica' });
+      edit.type = 'button';
+      edit.dataset.action = 'edit-rule';
+      edit.dataset.id = String(rule.id);
+      const del = element('button', { className: 'btn btn-danger', text: 'Elimina' });
+      del.type = 'button';
+      del.dataset.action = 'delete-rule';
+      del.dataset.id = String(rule.id);
+      wrap.append(edit, del);
+      actions.append(wrap);
+
+      tr.append(
+        element('td', { text: ruleTypeLabel(rule.type) }),
+        element('td', { className: 'value-cell', text: rule.value ?? '' }),
+        catCell,
+        element('td', { className: 'priority-cell', text: String(rule.priority ?? 0) }),
+        actions,
+      );
+      return tr;
+    }),
+  );
+}
+
+async function renderCategories({ preserveRuleEdit = false } = {}) {
+  const status = byId('categories-status');
+  try {
+    const { sessions, rules, overrides, storedCategories } = await loadCategoriesData();
+    categoriesSnapshot = resolveCategories(storedCategories, rules, overrides);
+    rulesSnapshot = rules;
+    colorMapSnapshot = buildColorMap(categoriesSnapshot);
+    const assignable = assignableCategories(categoriesSnapshot);
+    const queue = unclassifiedQueue(sessions, overrides);
+
+    renderQueue(queue, assignable);
+    renderCategoryColors(categoriesSnapshot);
+    renderOverrides(overrides, categoriesSnapshot, colorMapSnapshot);
+    if (!preserveRuleEdit || editingRuleId === null) {
+      renderRulesTable(rulesSnapshot, categoriesSnapshot, colorMapSnapshot);
+    }
+    status.textContent = updatedStatusText();
+  } catch (error) {
+    status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+const refreshCategories = createRefresher('categorie', () =>
+  renderCategories({ preserveRuleEdit: editingRuleId !== null }),
+);
+
+let reclassifyPollTimer = null;
+
+/**
+ * Refreshes the Categorie view once the service worker finishes background
+ * reclassification (`meta.reclassifyProgress` cleared), even when `data-changed` is
+ * inside the 5 s throttle window after a previous edit.
+ */
+function schedulePostReclassifyRefresh() {
+  if (reclassifyPollTimer !== null) clearTimeout(reclassifyPollTimer);
+  let sawActive = false;
+  let attempts = 0;
+  const check = async () => {
+    reclassifyPollTimer = null;
+    if (currentView() !== 'categorie') return;
+    attempts += 1;
+    const progress = await getMeta(RECLASSIFY_META_KEY).catch(() => undefined);
+    if (progress) {
+      sawActive = true;
+      reclassifyPollTimer = setTimeout(check, 250);
+      return;
+    }
+    await refreshCategories();
+    if (!sawActive && attempts < 2) {
+      reclassifyPollTimer = setTimeout(check, 350);
+    }
+  };
+  reclassifyPollTimer = setTimeout(check, 150);
+}
+
+byId('unclassified-queue').addEventListener('click', async (event) => {
+  const btn = event.target.closest('button[data-action="classify"]');
+  if (!btn) return;
+  const { key, category, label } = btn.dataset;
+  await putOverride({ key, category });
+  await refreshCategories();
+  schedulePostReclassifyRefresh();
+  byId('categories-status').textContent = `Classificato "${label}" come ${category}`;
+});
+
+byId('category-colors').addEventListener('change', async (event) => {
+  const input = event.target.closest('input[data-action="category-color"]');
+  if (!input) return;
+  const { category } = input.dataset;
+  const next = categoriesSnapshot.map((c) => (c.name === category ? { ...c, color: input.value } : c));
+  await setMeta(CATEGORIES_META_KEY, serializeCategoriesMeta(next));
+  await refreshCategories();
+  byId('categories-status').textContent = `Colore aggiornato per "${category}"`;
+});
+
+byId('category-colors').addEventListener('click', async (event) => {
+  const btn = event.target.closest('button[data-action]');
+  if (!btn) return;
+  const { action, category } = btn.dataset;
+  let next;
+  if (action === 'reset-category-color') {
+    next = categoriesSnapshot.map((c) => (c.name === category && c.defaultColor ? { ...c, color: c.defaultColor } : c));
+  } else if (action === 'delete-category') {
+    next = categoriesSnapshot.filter((c) => c.name !== category);
+  } else {
+    return;
+  }
+  await setMeta(CATEGORIES_META_KEY, serializeCategoriesMeta(next));
+  await refreshCategories();
+});
+
+byId('add-category-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const nameInput = byId('new-category-name');
+  const colorInput = byId('new-category-color');
+  const result = validateNewCategory(nameInput.value, colorInput.value, categoriesSnapshot);
+  if (!result.ok) {
+    setFormError('category-form-error', result.error);
+    return;
+  }
+  setFormError('category-form-error', '');
+  const next = [...categoriesSnapshot, { ...result.category, isDefault: false, defaultColor: null }];
+  await setMeta(CATEGORIES_META_KEY, serializeCategoriesMeta(next));
+  nameInput.value = '';
+  await refreshCategories();
+  byId('categories-status').textContent = `Categoria "${result.category.name}" aggiunta`;
+});
+
+byId('overrides-list').addEventListener('change', async (event) => {
+  const select = event.target.closest('select[data-action="override-category"]');
+  if (!select) return;
+  await putOverride({ key: select.dataset.key, category: select.value });
+  await refreshCategories();
+  schedulePostReclassifyRefresh();
+});
+
+byId('overrides-list').addEventListener('click', async (event) => {
+  const btn = event.target.closest('button[data-action="delete-override"]');
+  if (!btn) return;
+  await deleteOverride(btn.dataset.key);
+  await refreshCategories();
+  schedulePostReclassifyRefresh();
+});
+
+byId('rule-type').addEventListener('change', (event) => {
+  const typeDef = RULE_TYPES.find((t) => t.value === event.target.value);
+  if (typeDef) byId('rule-value').placeholder = typeDef.placeholder;
+});
+
+byId('add-rule-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const result = validateRuleInput({
+    type: byId('rule-type').value,
+    value: byId('rule-value').value,
+    category: byId('rule-category').value,
+    priority: byId('rule-priority').value,
+  });
+  if (!result.ok) {
+    setFormError('rule-form-error', result.error);
+    return;
+  }
+  setFormError('rule-form-error', '');
+  await putRule(result.rule);
+  byId('rule-value').value = '';
+  await refreshCategories();
+  schedulePostReclassifyRefresh();
+  byId('categories-status').textContent = `Regola aggiunta per "${result.rule.value}"`;
+});
+
+byId('rules-filter').addEventListener('input', () => {
+  renderRulesTable(rulesSnapshot, categoriesSnapshot, colorMapSnapshot);
+});
+
+byId('rules-list').addEventListener('click', async (event) => {
+  const btn = event.target.closest('button[data-action]');
+  if (!btn) return;
+  const { action, id: rawId } = btn.dataset;
+  const id = Number(rawId);
+
+  if (action === 'edit-rule') {
+    setFormError('rule-form-error', '');
+    editingRuleId = id;
+    renderRulesTable(rulesSnapshot, categoriesSnapshot, colorMapSnapshot);
+    return;
+  }
+  if (action === 'cancel-rule') {
+    setFormError('rule-form-error', '');
+    editingRuleId = null;
+    renderRulesTable(rulesSnapshot, categoriesSnapshot, colorMapSnapshot);
+    return;
+  }
+  if (action === 'save-rule') {
+    const row = btn.closest('tr');
+    const result = validateRuleInput({
+      type: row.querySelector('[data-field="type"]').value,
+      value: row.querySelector('[data-field="value"]').value,
+      category: row.querySelector('[data-field="category"]').value,
+      priority: row.querySelector('[data-field="priority"]').value,
+    });
+    if (!result.ok) {
+      setFormError('rule-form-error', result.error);
+      return;
+    }
+    setFormError('rule-form-error', '');
+    editingRuleId = null;
+    await putRule({ id, ...result.rule });
+    await refreshCategories();
+    schedulePostReclassifyRefresh();
+    byId('categories-status').textContent = `Regola aggiornata per "${result.rule.value}"`;
+    return;
+  }
+  if (action === 'delete-rule') {
+    setFormError('rule-form-error', '');
+    if (editingRuleId === id) editingRuleId = null;
+    await deleteRule(id);
+    await refreshCategories();
+    schedulePostReclassifyRefresh();
+    byId('categories-status').textContent = 'Regola eliminata';
+  }
+});
+
+// ---------------------------------------------------------------------------------------
 // Start-up
 
 window.addEventListener('hashchange', showCurrentView);
@@ -826,11 +1336,13 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message?.type !== 'data-changed') return;
   if (message.day === localDay(Date.now())) refreshToday();
   if (shownPeriodDays.has(message.day)) refreshPeriod();
+  refreshCategories();
 });
 
 setInterval(() => {
   if (currentView() === 'oggi') refreshToday();
   else if (currentView() === 'settimana') refreshPeriod();
+  else if (currentView() === 'categorie') refreshCategories();
 }, SAFETY_REFRESH_MS);
 
 // The charts' text, grid and accent follow the light or dark scheme; the page itself does

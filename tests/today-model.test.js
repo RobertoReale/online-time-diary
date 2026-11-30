@@ -249,3 +249,11 @@ test('sessionRows: the chronological list with time, length, device and category
     ],
   );
 });
+
+test('timelineBlocks, categoryBars and sessionRows honour a custom category colorMap', () => {
+  const custom = new Map([['studio', '#123456']]);
+  const s = session(at(9, 0), at(9, 30), { category: 'studio' });
+  assert.equal(timelineBlocks(DAY, [s], custom)[0].color, '#123456');
+  assert.equal(categoryBars({ byCategory: { studio: 1800 } }, custom)[0].color, '#123456');
+  assert.equal(sessionRows(DAY, [s], custom)[0].color, '#123456');
+});

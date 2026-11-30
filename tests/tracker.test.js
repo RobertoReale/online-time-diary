@@ -65,7 +65,7 @@ async function setup({
   };
   const tracker = createTracker({ chrome, store, now: () => clock.now, lookupMeta });
   await tracker.register();
-  const env = { chrome, state, clock, db, tracker };
+  const env = { chrome, state, clock, db, store, tracker };
   env.advance = (seconds) => {
     clock.now += seconds * 1000;
   };
@@ -104,6 +104,29 @@ async function navigate(env, id, url, title) {
 async function focus(env, windowId) {
   for (const window of env.state.windows) window.focused = window.id === windowId;
   await env.chrome.windows.onFocusChanged.dispatch(windowId);
+}
+
+/**
+ * Makes the next store.putSessions hang, as an IndexedDB write can for seconds on a busy
+ * PC. Resolves `reached` once the write has started; `release()` lets it finish.
+ */
+function holdNextWrite(env) {
+  const { putSessions } = env.store;
+  let release;
+  let started;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise((resolve) => {
+    started = resolve;
+  });
+  env.store.putSessions = async (records) => {
+    env.store.putSessions = putSessions;
+    started();
+    await held;
+    return putSessions(records);
+  };
+  return { reached, release };
 }
 
 async function setIdle(env, idleState) {
@@ -161,6 +184,32 @@ test('switching tabs closes the first session at the switch; the new activity is
   assert.equal(current.start, at(10, 0, 10));
   // The local copy follows the session one (it survives a browser restart).
   assert.deepEqual(env.state.local.currentActivity, current);
+});
+
+test('a switch is dated when its event arrives, even while the one before it is still writing', async () => {
+  const env = await setup();
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  env.advance(10);
+  // The switch to B hangs writing A's session while the user moves on to C at 10:00:15;
+  // the write ends at 10:00:22, and only then is the switch to C handled.
+  const write = holdNextWrite(env);
+  const toB = activate(env, { id: 11, url: SITE_B, title: 'Sito B' });
+  await write.reached;
+  env.advance(5);
+  const toC = activate(env, { id: 12, url: 'https://site-c.test/', title: 'Sito C' });
+  env.advance(7);
+  write.release();
+  await Promise.all([toB, toC]);
+
+  assert.deepEqual(
+    env.sessions().map((s) => [s.domain, s.start, s.end, s.durationSec]),
+    [
+      ['site-a.test', at(10, 0), at(10, 0, 10), 10],
+      ['site-b.test', at(10, 0, 10), at(10, 0, 15), 5],
+    ],
+  );
+  assert.equal(env.current().tabId, 12);
+  assert.equal(env.current().start, at(10, 0, 15));
 });
 
 test('the checkpoint alarm puts the record so far under the activity id, and the close replaces it', async () => {
@@ -703,6 +752,31 @@ test('a mode change closes the foreground session with its watched time and open
   assert.deepEqual(
     env.sessions().filter((s) => s.source === 'tab').map((s) => [s.domain, s.durationSec]),
     [['site-a.test', 30]],
+  );
+});
+
+test('a heartbeat is dated when it arrives, even while the one before it is still writing', async () => {
+  const env = await setup();
+  await openWatchPage(env);
+  await beat(env, { playing: true });
+  env.advance(10);
+  // The mode change hangs writing the foreground session; the pause behind arrives at
+  // 10:00:14, and the write ends at 10:00:20.
+  const write = holdNextWrite(env);
+  const behind = beat(env, { playing: true, mode: 'background_audio', watchedDeltaSec: 10 });
+  await write.reached;
+  env.advance(4);
+  const paused = beat(env, { playing: false, mode: 'background_audio', watchedDeltaSec: 4 });
+  env.advance(6);
+  write.release();
+  await Promise.all([behind, paused]);
+
+  assert.deepEqual(
+    ytSessions(env).map((s) => [s.mode, s.start, s.end, s.durationSec, s.yt.watchedSec]),
+    [
+      ['foreground', at(10, 0), at(10, 0, 10), 10, 10],
+      ['background_audio', at(10, 0, 10), at(10, 0, 14), 4, 4],
+    ],
   );
 });
 

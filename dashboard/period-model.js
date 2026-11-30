@@ -4,7 +4,7 @@
 // indexedDB or document, so node --test can check it (PLAN.md section 1, "Pure logic is
 // separate from chrome.*"); dashboard.js reads the data and draws it.
 
-import { categoryColor } from '../shared/categories.js';
+import { resolveCategoryColor } from './categories-model.js';
 import { TOP_SHOWN } from './today-model.js';
 import { watchedByHour } from './youtube-model.js';
 
@@ -215,7 +215,7 @@ export function periodChannels(days, summaries, limit = TOP_SHOWN) {
  * categories go from the largest of the period to the smallest, so the largest sits at
  * the bottom of every bar.
  */
-export function categoryStack(days, summaries) {
+export function categoryStack(days, summaries, colorMap) {
   const totals = periodTotals(days, summaries).byCategory;
   const categories = Object.keys(totals)
     .filter((category) => totals[category] > 0)
@@ -224,7 +224,7 @@ export function categoryStack(days, summaries) {
     labels: days.map(dayLabel),
     datasets: categories.map((category) => ({
       category,
-      color: categoryColor(category),
+      color: resolveCategoryColor(category, colorMap),
       sec: days.map((day) => summaries.get(day)?.byCategory?.[category] ?? 0),
     })),
   };
