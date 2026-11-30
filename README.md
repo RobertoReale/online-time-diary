@@ -75,6 +75,7 @@ background/
   tracker.js           tracker: Chrome events, alarm and yt-heartbeats → tab and video activities → session records
   yt-meta.js           oEmbed lookup (through a passed-in fetchImpl), metadata merge, ytSeen rows
   summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
+  classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
@@ -106,6 +107,7 @@ tests/
   youtube-model.test.js  unit tests for dashboard/youtube-model.js
   period-model.test.js  unit tests for dashboard/period-model.js
   popup-model.test.js  unit tests for popup/popup-model.js
+  classifier.test.js   unit tests for background/classifier.js: rule types, subdomains, priority, overrides, YouTube order
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker uses
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -125,6 +127,7 @@ tests/
                            "Settimana / Mese": stacked bars, heatmap, summary backfill, YouTube comparison
     popup.spec.js          today's three numbers, pause buttons ("1 ora", "Fino a domani", "Riprendi"),
                            "II" badge, "Apri dashboard"
+    classifier.spec.js     service worker classifies recorded sessions against rules and overrides
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -132,7 +135,7 @@ PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
 ```
 
-Later tasks add the rest of `background/` (sync modules, classifier, journal), the other
+Later tasks add the rest of `background/` (sync modules, journal), the other
 views of the dashboard and the rest of `shared/`, following the spec's
 "Struttura delle cartelle".
 
@@ -211,6 +214,17 @@ next heartbeat does not count it twice.
   history sync (B3) will use to avoid counting the same video twice.
 - A video watched across midnight is split like any session, and its `watchedSec` is shared
   between the two days in proportion to their durations.
+
+## Classifier
+
+`background/classifier.js` is pure: `classify(session, rules, overrides)` returns
+`{ category, categorySource }` (`'override'`, `'rule'`, or `'default'`). Overrides are
+checked first (`url:<url>`, then `domain:<domain>`, then `channel:<channel>`), then
+matching rules (`domain` including subdomains, `urlPrefix`, `ytChannel`, case-insensitive
+`keyword` `|`-list on the title) by highest `priority` (on YouTube: `ytChannel`, then
+`keyword`, then `urlPrefix`, then `domain`), falling back to `'non classificato'`. The
+service worker applies it on every live session write and when oEmbed fills missing video
+metadata; `diarioDebug.seed` keeps seeded categories as given.
 
 ## Daily summary
 

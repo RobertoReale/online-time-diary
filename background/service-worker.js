@@ -6,6 +6,7 @@ import { db, getMeta } from './db.js';
 import { createTracker } from './tracker.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
+import { classify } from './classifier.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
 // extension's errors instead of at the first write.
@@ -55,16 +56,27 @@ function daysOf(records) {
 }
 
 /**
- * Writes session records, with the ytSeen row of every video and day among them (spec B2)
- * when `ytSeen` is true, then the summaries of their days, and announces those days. Today
- * is among them whenever the tracker writes; a session closed across midnight, or after a
- * sleep, also touches the day before, whose stored summary would otherwise stay behind.
+ * Writes session records, classifying them when `classifySessions` is true (every live
+ * write; `diarioDebug.seed` leaves seeded categories as given), with the ytSeen row of
+ * every video and day among them (spec B2) when `ytSeen` is true, then the summaries of
+ * their days, and announces those days. Today is among them whenever the tracker writes;
+ * a session closed across midnight, or after a sleep, also touches the day before, whose
+ * stored summary would otherwise stay behind.
  */
-async function writeSessions(records, { ytSeen = false } = {}) {
+async function writeSessions(records, { ytSeen = false, classifySessions = false } = {}) {
+  if (records.length === 0) return;
   const days = daysOf(records);
-  await db.transaction('rw', db.sessions, db.ytSeen, db.summaries, async () => {
-    await db.sessions.bulkPut(records);
-    const seen = ytSeen ? ytSeenEntries(records) : [];
+  const tables = classifySessions
+    ? [db.sessions, db.ytSeen, db.summaries, db.rules, db.overrides]
+    : [db.sessions, db.ytSeen, db.summaries];
+  await db.transaction('rw', tables, async () => {
+    let toWrite = records;
+    if (classifySessions) {
+      const [rules, overrides] = await Promise.all([db.rules.toArray(), db.overrides.toArray()]);
+      toWrite = records.map((record) => ({ ...record, ...classify(record, rules, overrides) }));
+    }
+    await db.sessions.bulkPut(toWrite);
+    const seen = ytSeen ? ytSeenEntries(toWrite) : [];
     if (seen.length > 0) await db.ytSeen.bulkPut(seen);
     await refreshSummaries(days);
   });
@@ -73,13 +85,14 @@ async function writeSessions(records, { ytSeen = false } = {}) {
 
 /** The tracker's write. */
 function putSessions(records) {
-  return writeSessions(records, { ytSeen: true });
+  return writeSessions(records, { ytSeen: true, classifySessions: true });
 }
 
 /** Fills the title and channel the stored sessions of a video lack; known values stay. */
 async function fillVideoMeta(videoId, meta) {
   const days = new Set();
-  await db.transaction('rw', db.sessions, db.summaries, async () => {
+  await db.transaction('rw', db.sessions, db.summaries, db.rules, db.overrides, async () => {
+    const [rules, overrides] = await Promise.all([db.rules.toArray(), db.overrides.toArray()]);
     await db.sessions
       .where('yt.videoId')
       .equals(videoId)
@@ -89,6 +102,9 @@ async function fillVideoMeta(videoId, meta) {
         session.title = filled.title ?? '';
         session.yt.channel = filled.channel;
         session.yt.channelUrl = filled.channelUrl;
+        const { category, categorySource } = classify(session, rules, overrides);
+        session.category = category;
+        session.categorySource = categorySource;
         days.add(session.day);
       });
     // The channel names of the YouTube block (topChannels) may have changed.
