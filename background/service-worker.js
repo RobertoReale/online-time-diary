@@ -7,11 +7,27 @@ import { createTracker } from './tracker.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
 import { classify } from './classifier.js';
+import { DEFAULT_RULES } from '../shared/categories.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
 // extension's errors instead of at the first write.
 db.open().catch((error) => {
   console.error('Diario Attività: impossibile aprire il database.', error);
+});
+
+/** Loads the initial classification rules into `rules` when the table is empty (spec B4). */
+async function seedDefaultRules() {
+  await db.transaction('rw', db.rules, async () => {
+    if ((await db.rules.count()) > 0) return;
+    await db.rules.bulkAdd(DEFAULT_RULES.map((rule) => ({ ...rule })));
+  });
+}
+
+// Registered synchronously at start-up so Chrome wakes the worker for the install event.
+chrome.runtime.onInstalled.addListener(() => {
+  seedDefaultRules().catch((error) => {
+    console.error('Diario Attività: impossibile caricare le regole predefinite.', error);
+  });
 });
 
 // The request function of the oEmbed lookup (spec B2), which lets through no other URL:
