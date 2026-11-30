@@ -226,6 +226,18 @@ test('readHistoryPage: why a page gives no video', () => {
   assert.equal(readHistoryPage(undefined, { now: at(15) }).reason, 'no-initial-data');
 });
 
+test('readHistoryPage: the page\'s own LOGGED_IN decides, not the sign-in address every page carries', () => {
+  // The owner's real page (task M6.5) is signed in and still holds SIGNIN_URL in its ytcfg.
+  const ytcfg = (loggedIn) => `<script>ytcfg.set({"LOGGED_IN":${loggedIn},"SESSION_INDEX":"0","SIGNIN_URL":"https://accounts.google.com/ServiceLogin?service=youtube"});</script>`;
+  const empty = '<script>var ytInitialData = {"contents":{"sectionListRenderer":{"contents":[]}}};</script>';
+  assert.equal(readHistoryPage(`${ytcfg(true)}${empty}`, { url: HISTORY_URL, now: at(15) }).reason, 'no-videos');
+  assert.equal(readHistoryPage(`${ytcfg(false)}${empty}`, { url: HISTORY_URL, now: at(15) }).reason, 'signed-out');
+  const statedOnly = '<script>ytcfg.set({"LOGGED_IN" : false});</script>';
+  assert.equal(readHistoryPage(`${statedOnly}${empty}`, { url: HISTORY_URL, now: at(15) }).reason, 'signed-out');
+  assert.equal(readHistoryPage(`${ytcfg(true)}${empty}`, { url: 'https://accounts.google.com/v3/signin/identifier', now: at(15) }).reason, 'signed-out');
+  assert.equal(readHistoryPage(`${ytcfg(true)}${FIXTURE}`, { url: HISTORY_URL, now: at(15) }).reason, null);
+});
+
 test('noVideosState: the warning is set once reads have found no video for 24 hours', () => {
   const first = noVideosState({ noVideosSince: null, found: 0, readAt: at(10) });
   assert.deepEqual(first, { noVideosSince: at(10), warning: false });
