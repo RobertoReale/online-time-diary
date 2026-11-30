@@ -271,11 +271,15 @@ export function createTracker({
 }) {
   // Operations run one at a time, in the order their events arrived: each one reads the
   // stored activity, asks Chrome for its state and writes back. The chain itself holds no
-  // state worth keeping; it only stops two events from interleaving.
+  // state worth keeping; it only stops two events from interleaving. Each operation is
+  // given the time its event arrived, not the time its turn came: on a busy PC the
+  // storage writes of the operations before it can take seconds, and a tab switch or a
+  // heartbeat happened when Chrome delivered it.
   let queue = Promise.resolve();
 
   function enqueue(operation) {
-    const result = queue.then(operation);
+    const arrivedAt = now();
+    const result = queue.then(() => operation(arrivedAt));
     queue = result.catch((error) => {
       console.error('Diario Attività: errore del tracciamento delle schede.', error);
     });
@@ -484,8 +488,7 @@ export function createTracker({
     const tabId = sender?.tab?.id;
     if (!beat || !Number.isInteger(tabId)) return Promise.resolve([]);
     const pageUrl = sender.tab.url ?? sender.url;
-    return enqueue(async () => {
-      const at = now();
+    return enqueue(async (at) => {
       const videos = await loadVideos();
       const records = [];
       for (const [id, video] of Object.entries(videos)) {
@@ -598,13 +601,13 @@ export function createTracker({
    * wantedActivity). Resolves to the records written.
    */
   function sync(options = {}) {
-    return enqueue(async () => commit(await reconcileAll(now(), options)));
+    return enqueue(async (at) => commit(await reconcileAll(at, options)));
   }
 
   /** Updates the video activities only: a tab that is not in front changed its page. */
   function syncVideos() {
-    return enqueue(async () => {
-      const records = await reconcileVideos(now());
+    return enqueue(async (at) => {
+      const records = await reconcileVideos(at);
       if (records.length > 0) await store.putSessions(records);
       return records;
     });
@@ -615,8 +618,7 @@ export function createTracker({
    * again for the same tabs (diarioDebug.flush). Resolves to the records written.
    */
   function flush() {
-    return enqueue(async () => {
-      const at = now();
+    return enqueue(async (at) => {
       const { activity, records } = await reconcileAll(at);
       records.push(...(await reopenVideos(at)));
       if (!activity) return commit({ activity, records });
@@ -638,9 +640,9 @@ export function createTracker({
     if (state !== null && !IDLE_STATES.includes(state)) {
       return Promise.reject(new TypeError(`unknown idle state: ${state}`));
     }
-    return enqueue(async () => {
+    return enqueue(async (at) => {
       await chrome.storage.session.set({ [IDLE_OVERRIDE_KEY]: state });
-      return commit(await reconcileAll(now()));
+      return commit(await reconcileAll(at));
     });
   }
 

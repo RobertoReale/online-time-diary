@@ -3,7 +3,7 @@
 // (PLAN.md section 1, "Pure logic is separate from chrome.*"); dashboard.js draws it.
 
 import { DEFAULT_CATEGORY } from '../background/sessions.js';
-import { categoryColor } from '../shared/categories.js';
+import { resolveCategoryColor } from './categories-model.js';
 
 /** How many sites, videos and channels the lists of the view show. */
 export const TOP_SHOWN = 10;
@@ -87,7 +87,7 @@ function sessionLabel(s) {
  * the day and coloured by category. A video in the background is flagged, so it can be
  * drawn apart from the page in front that it overlaps (PLAN.md invariant 11).
  */
-export function timelineBlocks(day, sessions) {
+export function timelineBlocks(day, sessions, colorMap) {
   const bounds = dayBounds(day);
   const length = bounds.end - bounds.start;
   return daySessions(day, sessions)
@@ -102,7 +102,7 @@ export function timelineBlocks(day, sessions) {
         leftPct: ((from - bounds.start) / length) * 100,
         widthPct: (Math.max(0, to - from) / length) * 100,
         category,
-        color: categoryColor(category),
+        color: resolveCategoryColor(category, colorMap),
         background: s.mode === BACKGROUND_MODE,
         label: sessionLabel(s),
       };
@@ -122,11 +122,11 @@ export function hourTicks(day, step = 3) {
 }
 
 /** The bars by category: `[{ category, sec, color }]`, longest first, empty ones left out. */
-export function categoryBars(summary) {
+export function categoryBars(summary, colorMap) {
   return Object.entries(summary?.byCategory ?? {})
     .filter(([, sec]) => sec > 0)
     .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
-    .map(([category, sec]) => ({ category, sec, color: categoryColor(category) }));
+    .map(([category, sec]) => ({ category, sec, color: resolveCategoryColor(category, colorMap) }));
 }
 
 /**
@@ -158,7 +158,7 @@ export function topVideos(day, sessions, limit = TOP_SHOWN) {
 }
 
 /** The chronological list of the day's sessions, as the rows of the view's table. */
-export function sessionRows(day, sessions) {
+export function sessionRows(day, sessions, colorMap) {
   return daySessions(day, sessions).map((s) => {
     const category = s.category || DEFAULT_CATEGORY;
     return {
@@ -167,7 +167,7 @@ export function sessionRows(day, sessions) {
       durationSec: Math.round((s.end - s.start) / 1000),
       device: Object.hasOwn(DEVICE_LABELS, s.device) ? DEVICE_LABELS[s.device] : 'Sconosciuto',
       category,
-      color: categoryColor(category),
+      color: resolveCategoryColor(category, colorMap),
       title: s.title || s.domain || '',
       domain: s.domain || '',
       background: s.mode === BACKGROUND_MODE,

@@ -6,8 +6,9 @@ daily journal that an LLM can read. Nothing leaves the browser: there is no serv
 account and no build step. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
-Status: PC tracking with YouTube in detail, the dashboard's "Oggi" and "Settimana / Mese"
-views with their YouTube sections, and the toolbar popup. The service worker records the
+Status: PC tracking with YouTube in detail, the dashboard's "Oggi", "Settimana / Mese"
+and "Categorie" views with their YouTube sections, and the toolbar popup. The service
+worker records the
 time spent on the active tab of the focused Chrome window (see "Tab tracker" below) and,
 from the heartbeats of `content/youtube.js`, every YouTube video watched on the PC (see
 "YouTube content script" and "YouTube sessions" below) as sessions in the local database.
@@ -80,10 +81,11 @@ content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
-                       dashboard: navigation between the six views, "Oggi" and "Settimana / Mese"
+                       dashboard: navigation between the six views, "Oggi", "Settimana / Mese" and "Categorie"
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
+  categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 popup/
   popup.html, popup.js, popup.css
@@ -106,6 +108,7 @@ tests/
   today-model.test.js  unit tests for dashboard/today-model.js and shared/categories.js
   youtube-model.test.js  unit tests for dashboard/youtube-model.js
   period-model.test.js  unit tests for dashboard/period-model.js
+  categories-model.test.js  unit tests for dashboard/categories-model.js
   popup-model.test.js  unit tests for popup/popup-model.js
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   helpers/
@@ -128,6 +131,7 @@ tests/
     popup.spec.js          today's three numbers, pause buttons ("1 ora", "Fino a domani", "Riprendi"),
                            "II" badge, "Apri dashboard"
     classifier.spec.js     default rules seeded on install; service worker classifies recorded sessions against rules and overrides
+    categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook
 docs/spec-it.md        specification (Italian)
@@ -153,6 +157,10 @@ Chrome what the user is doing and updates the one current activity:
   `file://`) and on YouTube `/watch` and `/shorts` pages, whose sessions only the content
   script creates (PLAN.md invariant 11). Other YouTube pages are titled "YouTube · home" and
   "YouTube · ricerca: <testo>".
+
+Events are handled one at a time, in the order they arrive, and each is dated when it
+arrives (heartbeats too), not when its turn comes: on a busy PC the writes of the events
+before it can take seconds.
 
 The current activity is kept in `chrome.storage.session`; the `checkpoint` alarm writes its
 record so far under the same id. An activity last seen more than 90 s earlier (the PC slept,
@@ -272,7 +280,7 @@ B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazio
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
-"Oggi" and "Settimana / Mese" are built; the others say "In arrivo".
+"Oggi", "Settimana / Mese" and "Categorie" are built; the others say "In arrivo".
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -318,13 +326,21 @@ shows:
 - the period's YouTube block: minutes watched, background minutes, change vs the previous
   period, top channels, and playback minutes by hour compared against the previous period.
 
+"Categorie" (pure `dashboard/categories-model.js`) lists unclassified domains and YouTube
+channels sorted by total time ("Da classificare"): clicking any category saves an override
+in `overrides` and triggers background reclassification across stored sessions and daily
+summaries. It also lets the user manage manual overrides, add/edit/delete classification
+rules and their priorities, add custom categories, and customize category colours (saved in
+`meta.categories` and shared across the dashboard views).
+
 The page redraws when the service worker sends `{ type: 'data-changed', day }` for a
 shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
 system setting (`prefers-color-scheme`), the charts included. What the views show is
-computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js` and
-`dashboard/period-model.js`, all tested in node. Each category has one fixed
-colour, defined once in `shared/categories.js`, the same in every view and in both
-schemes, alongside the initial classification rules (`DEFAULT_RULES`).
+computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
+`dashboard/period-model.js` and `dashboard/categories-model.js`, all tested in node. Each
+category has one fixed colour, defaulting to `shared/categories.js` (with any custom
+colours/categories stored in `meta.categories`), the same in every dashboard view and in
+both schemes.
 
 ## Popup
 

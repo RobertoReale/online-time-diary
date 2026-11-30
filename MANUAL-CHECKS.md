@@ -151,3 +151,37 @@ del popup (riepilogo di oggi, pausa e apertura della dashboard) funzionino in Ch
      torna a registrare normalmente.
 9. Se qualcosa non si aggiorna o non corrisponde, annotare cosa mancava o che messaggio
    compariva e mandarlo a chi sviluppa l'estensione.
+
+## M4 — Categorie
+
+Serve a controllare che i siti e i canali vengano classificati nelle categorie giuste,
+che la coda "Da classificare" funzioni con un clic e che le correzioni aggiornino anche
+le sessioni già registrate e i totali del giorno.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard (dall'icona dell'estensione nella barra di Chrome, cliccare **"Apri
+   dashboard"**) e nella barra in alto cliccare **"Oggi"**. Guardare i grafici "Per
+   categoria" e la tabella "Sessioni di oggi" e annotare i minuti attuali di 2 o 3
+   categorie (incluso `non classificato`, se presente).
+3. Se nella coda non c'è nulla di nuovo, visitare per qualche decina di secondi 2 o 3 siti
+   poco noti o aprire un video su YouTube, così compaiono nuove sessioni.
+4. Nella barra in alto della dashboard cliccare **"Categorie"**:
+   - nella sezione **"Da classificare"**, controllare che compaiano i domini o i canali
+     YouTube non ancora classificati, ordinati dal più lungo al più breve;
+   - correggere **3 siti o canali** cliccando, su ciascuno, il pulsante della categoria
+     giusta (per esempio `studio`, `lavoro` o `sviluppo e tecnologia`). Ogni voce deve
+     sparire subito dalla coda e comparire in **"Correzioni manuali"**.
+5. Tornare su **"Oggi"** (e controllare anche **"Settimana / Mese"**):
+   - verificare che le sessioni dei 3 siti o canali appena corretti mostrino la nuova
+     categoria e il suo colore;
+   - verificare che i totali nelle barre "Per categoria" siano cambiati in modo coerente
+     (i minuti sono passati da `non classificato` alle categorie scelte).
+6. Tornare su **"Categorie"** e fare una prova su **"Regole di classificazione"** e
+   **"Categorie e colori"**:
+   - aggiungere una regola per un dominio o una parola chiave, oppure cliccare **"Modifica"**
+     su una regola esistente, cambiare categoria o priorità e cliccare **"Salva"**;
+   - cambiare il colore di una categoria e tornare su **"Oggi"** per verificare che il
+     nuovo colore compaia uguale sia nella timeline sia nel grafico per categoria.
+7. Se una voce resta bloccata in coda o i totali in "Oggi" non si aggiornano, annotare il
+   dominio/canale e la categoria scelta e mandarlo a chi sviluppa l'estensione.

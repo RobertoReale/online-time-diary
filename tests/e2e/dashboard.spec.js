@@ -352,7 +352,16 @@ test('the navigation bar has the six views; those not built yet say "In arrivo"'
   await expect(page.locator('#heatmap-empty')).toBeVisible();
   await expect(page.locator('#period-yt-hour-empty')).toBeVisible();
 
-  for (const name of VIEW_NAMES.slice(2)) {
+  await links.filter({ hasText: 'Categorie' }).click();
+  const categoriesView = page.locator('main > .view:visible');
+  await expect(categoriesView).toHaveCount(1);
+  await expect(categoriesView.locator('h2')).toHaveText('Categorie');
+  await expect(categoriesView.locator('.coming')).toHaveCount(0);
+  await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Categorie');
+  await expect(page.locator('#queue-empty')).toBeVisible();
+  await expect(page.locator('#overrides-empty')).toBeVisible();
+
+  for (const name of ['Esplora', 'Diario', 'Impostazioni']) {
     await links.filter({ hasText: name }).click();
     const view = page.locator('main > .view:visible');
     await expect(view).toHaveCount(1);
