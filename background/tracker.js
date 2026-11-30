@@ -26,6 +26,7 @@ import {
 } from './sessions.js';
 import { fillMeta, isMetaMissing, isVideoId, videoUrl } from './yt-meta.js';
 import { isIgnoredUrl, youtubePageInfo, youtubeTitle } from '../shared/utils.js';
+import { DEFAULT_PRIVACY_SETTINGS, normalizePrivacySettings, privacyRule } from '../shared/privacy.js';
 
 /** Name of the periodic save alarm (spec, "Come nasce una sessione", point 3). */
 export const CHECKPOINT_ALARM = 'checkpoint';
@@ -76,12 +77,15 @@ export function isYouTubeVideoPage(url) {
 /**
  * The activity data of a tab (`{ url, title, mode }`, the shape openActivity takes), or
  * null when the tab is not recorded by the tracker: ignored pages (spec B1, "Da
- * ignorare") and YouTube videos (invariant 11). Other YouTube pages get their readable
- * title ("YouTube · home", "YouTube · ricerca: <testo>").
+ * ignorare"; `file://` unless `privacy.trackFile`), blacklisted domains (B7: the write
+ * filter would drop them anyway, and this way their address is not even kept as the
+ * current activity) and YouTube videos (invariant 11). Other YouTube pages get their
+ * readable title ("YouTube · home", "YouTube · ricerca: <testo>").
  */
-export function tabActivityData(tab, mode = 'foreground') {
+export function tabActivityData(tab, mode = 'foreground', privacy = DEFAULT_PRIVACY_SETTINGS) {
   const url = tab?.url;
-  if (isIgnoredUrl(url) || isYouTubeVideoPage(url)) return null;
+  if (isIgnoredUrl(url, { ignoreFile: !privacy.trackFile }) || isYouTubeVideoPage(url)) return null;
+  if (privacyRule(url, privacy) === 'blacklist') return null;
   const title = youtubeTitle(youtubePageInfo(url)) ?? tab.title ?? '';
   return { url, title, mode };
 }
@@ -259,16 +263,34 @@ export function reopenVideo(video, at) {
  * `{ until }`, `until` null meaning indefinitely), `clearPaused()`, and for videos
  * `getYtMeta(videoId)`, `putYtMeta(record)` (the ytMeta cache) and
  * `fillVideoMeta(videoId, meta)` (fills the missing title and channel of the stored
- * sessions of a video). `now` is the clock. `lookupMeta(videoId)` resolves to
+ * sessions of a video). `store.getSettings()`, when given, resolves to the privacy
+ * settings of "Impostazioni" (shared/privacy.js), read again at every operation: the
+ * minimum session length, `file://` and the blacklist; without it the tracker uses
+ * `minSec` and the default settings. `now` is the clock. `lookupMeta(videoId)` resolves to
  * `{ title, channel, channelUrl }` or null: the oEmbed lookup (yt-meta.js).
  */
 export function createTracker({
   chrome,
   store,
   now = Date.now,
-  minSec = DEFAULT_MIN_SEC,
+  minSec: defaultMinSec = DEFAULT_MIN_SEC,
   lookupMeta = async () => null,
 }) {
+  // The settings of the running operation, read by loadSettings before each one.
+  let privacy = { ...DEFAULT_PRIVACY_SETTINGS, minSessionSec: defaultMinSec };
+  let minSec = defaultMinSec;
+
+  /** Reads the settings again; a failed read keeps the previous ones. */
+  async function loadSettings() {
+    if (typeof store.getSettings !== 'function') return;
+    try {
+      privacy = normalizePrivacySettings(await store.getSettings());
+      minSec = privacy.minSessionSec;
+    } catch (error) {
+      console.error('Diario Attività: impossibile leggere le impostazioni.', error);
+    }
+  }
+
   // Operations run one at a time, in the order their events arrived: each one reads the
   // stored activity, asks Chrome for its state and writes back. The chain itself holds no
   // state worth keeping; it only stops two events from interleaving. Each operation is
@@ -279,7 +301,10 @@ export function createTracker({
 
   function enqueue(operation) {
     const arrivedAt = now();
-    const result = queue.then(() => operation(arrivedAt));
+    const result = queue.then(async () => {
+      await loadSettings();
+      return operation(arrivedAt);
+    });
     queue = result.catch((error) => {
       console.error('Diario Attività: errore del tracciamento delle schede.', error);
     });
@@ -345,15 +370,15 @@ export function createTracker({
     const windowId = await focusedWindowId(hints.windowId);
     if (windowId !== null) {
       const [tab] = await chrome.tabs.query({ active: true, windowId });
-      const data = tab ? tabActivityData(tab) : null;
+      const data = tab ? tabActivityData(tab, 'foreground', privacy) : null;
       return data ? { tabId: tab.id, data } : null;
     }
     const audible = (await chrome.tabs.query({ audible: true })).filter(
-      (tab) => !tab.mutedInfo?.muted && youtubePageInfo(tab.url) === null && tabActivityData(tab),
+      (tab) => !tab.mutedInfo?.muted && youtubePageInfo(tab.url) === null && tabActivityData(tab, 'background_audio', privacy),
     );
     // Several tabs playing at once: stay with the one already recorded.
     const tab = audible.find((candidate) => candidate.id === previous?.tabId) ?? audible[0];
-    return tab ? { tabId: tab.id, data: tabActivityData(tab, 'background_audio') } : null;
+    return tab ? { tabId: tab.id, data: tabActivityData(tab, 'background_audio', privacy) } : null;
   }
 
   /** `meta.paused` when the pause is still running; an expired pause is cleared. */
@@ -463,13 +488,15 @@ export function createTracker({
   /**
    * A new video activity for the heartbeat `beat` of tab `tabId`. A title or channel the
    * page did not give comes from the ytMeta cache, else from an oEmbed lookup started now
-   * (spec B2). The heartbeat's watched time is not counted: it lies before the start.
+   * (spec B2), but not when YouTube is on the "solo dominio" list: the lookup would store
+   * the title and channel in ytMeta, which the write filter does not see. The heartbeat's
+   * watched time is not counted: it lies before the start.
    */
   async function openVideo(beat, tabId, at) {
     let data = videoActivityData(beat);
     if (isMetaMissing(metaOf(data))) {
       data = withMeta(data, await store.getYtMeta(beat.videoId));
-      if (isMetaMissing(metaOf(data))) requestMeta(beat.videoId);
+      if (isMetaMissing(metaOf(data)) && privacyRule(data.url, privacy) === null) requestMeta(beat.videoId);
     }
     return { ...openActivity(data, at), tabId, playing: beat.playing, reportedAt: at, creditSec: 0 };
   }
@@ -479,9 +506,9 @@ export function createTracker({
    * B2, "Nel service worker"). The same key `yt:<videoId>:<mode>` extends the activity;
    * a different one closes it and opens the new one. Nothing is opened for a paused video
    * in the background, while recording is paused, while the screen is locked, while the
-   * user is idle and the video is not playing (B1, video exception), or for a heartbeat
-   * whose video is no longer the tab's page (the last one of a video left behind).
-   * Resolves to the records written.
+   * user is idle and the video is not playing (B1, video exception), while YouTube is
+   * blacklisted (B7), or for a heartbeat whose video is no longer the tab's page (the last
+   * one of a video left behind). Resolves to the records written.
    */
   function heartbeat(message, sender) {
     const beat = readHeartbeat(message);
@@ -504,6 +531,7 @@ export function createTracker({
       if (onPage || sameVideo) {
         const wanted =
           onPage &&
+          privacyRule(pageUrl, privacy) !== 'blacklist' &&
           (beat.playing || beat.mode === 'foreground') &&
           !(await currentPause(at)) &&
           videoMayContinue(await idleStateNow(), beat.playing);

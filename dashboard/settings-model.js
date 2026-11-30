@@ -1,7 +1,7 @@
 // What the "Sincronizzazioni" section of "Impostazioni" shows (spec B5, row "Impostazioni";
 // B3a point 3 and "Presupposto"; the risk-table row on reads that find no video for 24
 // hours): when each phone source was last read and what went wrong, in plain Italian.
-// Pure: no chrome.*, indexedDB or document, so node --test can check it (PLAN.md section 1,
+// Also the "Privacy" form's values (spec B7). Pure: no chrome.*, indexedDB or document, so node --test can check it (PLAN.md section 1,
 // "Pure logic is separate from chrome.*"); dashboard.js reads `meta` and draws it.
 
 import { HISTORY_SYNC_UNSUPPORTED_KEY, LAST_HISTORY_SYNC_KEY } from '../background/history-sync.js';
@@ -10,6 +10,12 @@ import {
   YT_HISTORY_LAST_READ_KEY,
   YT_HISTORY_WARNING_KEY,
 } from '../background/yt-history-sync.js';
+import {
+  MIN_SESSION_SEC_LIMITS,
+  normalizeDomainEntry,
+  normalizePrivacySettings,
+  parseDomainList,
+} from '../shared/privacy.js';
 
 /** The `meta` keys the section reads. */
 export const SYNC_META_KEYS = Object.freeze([
@@ -126,4 +132,54 @@ export function syncSources(meta, now) {
   };
 
   return [history, youtube];
+}
+
+// --- "Privacy" (spec B7, "Lista nera" and "Lista 'solo dominio'"; B1 file://; minimum
+// session length): the form's values from the stored settings, and back.
+
+/** The form fields (`{ blacklist, domainOnly, trackFile, minSessionSec }`) of `settings`. */
+export function privacyFormValues(settings) {
+  const value = normalizePrivacySettings(settings);
+  return {
+    blacklist: value.blacklist.join('\n'),
+    domainOnly: value.domainOnly.join('\n'),
+    trackFile: value.trackFile,
+    minSessionSec: String(value.minSessionSec),
+  };
+}
+
+function listEntries(text) {
+  return String(text ?? '')
+    .split(/[\s,;]+/)
+    .filter((entry) => entry !== '');
+}
+
+/**
+ * The settings to store from the form fields, as `{ settings }`, or `{ error }` in plain
+ * Italian when a field is not valid: an entry that is not a domain, or a minimum length
+ * that is not a whole number of seconds between the limits.
+ */
+export function readPrivacyForm(fields) {
+  const lists = { blacklist: fields?.blacklist, domainOnly: fields?.domainOnly };
+  for (const [name, text] of Object.entries(lists)) {
+    const invalid = listEntries(text).filter((entry) => normalizeDomainEntry(entry) === '');
+    if (invalid.length > 0) {
+      const where = name === 'blacklist' ? 'Lista nera' : 'Lista "solo dominio"';
+      return { error: `${where}: non ${invalid.length === 1 ? 'è un dominio' : 'sono domini'}: ${invalid.join(', ')}.` };
+    }
+  }
+  const secText = String(fields?.minSessionSec ?? '').trim();
+  const sec = Number(secText);
+  const { min, max } = MIN_SESSION_SEC_LIMITS;
+  if (!/^\d+$/.test(secText) || sec < min || sec > max) {
+    return { error: `La durata minima deve essere un numero intero di secondi da ${min} a ${max}.` };
+  }
+  return {
+    settings: {
+      blacklist: parseDomainList(lists.blacklist),
+      domainOnly: parseDomainList(lists.domainOnly),
+      trackFile: fields?.trackFile === true,
+      minSessionSec: sec,
+    },
+  };
 }

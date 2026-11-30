@@ -88,10 +88,11 @@ content/
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
                        dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
-                       "Categorie", "Diario" and "Impostazioni" (its "Sincronizzazioni" section)
+                       "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni" and "Privacy")
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
   settings-model.js    pure: the "Sincronizzazioni" section (last reads, flags and warnings in Italian)
+                       and the "Privacy" form (values from the stored settings and back)
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
@@ -106,12 +107,14 @@ shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page kinds
   categories.js        the categories of spec B4, their fixed colours and default classification rules
   explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
+  privacy.js           pure privacy settings and applyPrivacy, the filter every session is written through
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
 tests/
   invariants.test.js   guards for the invariants of PLAN.md section 2
   utils.test.js        unit tests for shared/utils.js
+  privacy.test.js      unit tests for shared/privacy.js: applyPrivacy, domain lists, settings defaults
   sessions.test.js     unit tests for background/sessions.js
   tracker.test.js      unit tests for background/tracker.js, on a fake chrome.*: tabs and YouTube videos
   yt-meta.test.js      unit tests for background/yt-meta.js, with a stubbed request function
@@ -164,6 +167,8 @@ tests/
     history-sync.spec.js   the 15-minute alarm exists; real Chromium reports isLocal, local visits give no session
     estimates.spec.js      estimates hatched in "Oggi" and "Settimana / Mese"; "includi stime" off takes
                            exactly their time out; "Impostazioni" → "Sincronizzazioni"
+    privacy.spec.js        a blacklisted site-b.test leaves no trace in any table after visiting A, B, C;
+                           a "solo dominio" site is stored without path and title; the "Privacy" form
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -190,9 +195,13 @@ Chrome what the user is doing and updates the one current activity:
 - with Chrome in the background, an audible, unmuted tab that is not on YouTube, recorded
   with `mode: 'background_audio'`;
 - nothing on ignored pages (`chrome://`, `chrome-extension://`, `about:`, the new-tab page,
-  `file://`) and on YouTube `/watch` and `/shorts` pages, whose sessions only the content
-  script creates (PLAN.md invariant 11). Other YouTube pages are titled "YouTube · home" and
+  and `file://` unless "Impostazioni" → "Privacy" turns it on), on blacklisted domains, and
+  on YouTube `/watch` and `/shorts` pages, whose sessions only the content script creates
+  (PLAN.md invariant 11). Other YouTube pages are titled "YouTube · home" and
   "YouTube · ricerca: <testo>".
+
+Sessions shorter than the minimum length of "Impostazioni" → "Privacy" (3 s unless changed)
+are dropped. The tracker reads the privacy settings again before every event it handles.
 
 Events are handled one at a time, in the order they arrive, and each is dated when it
 arrives (heartbeats too), not when its turn comes: on a busy PC the writes of the events
@@ -206,6 +215,31 @@ the tracker reads it on every event and alarm, so an expired pause is removed wi
 and the popup sends `{ type: 'pause-changed' }` so a pause or resume from the toolbar takes
 effect right away. `self.diarioDebug.flush()` closes and writes the current activity and
 every video activity, then opens new ones for the same tabs.
+
+## Privacy filter
+
+Spec B7, PLAN.md invariant 12. `shared/privacy.js` holds the settings of "Impostazioni" →
+"Privacy" and `applyPrivacy(session, settings)`, the one filter every session goes through
+before it is written. The service worker's single write function (used by the tab tracker,
+the YouTube videos, both phone syncs and `diarioDebug.seed`) applies it before anything
+else, so no session, `ytSeen` row or summary is ever derived from a filtered session:
+
+- **Lista nera:** a session whose domain is on the list, or is a subdomain of one
+  (`site-b.test` also covers `www.site-b.test` and `mail.site-b.test`), is dropped.
+- **Lista "solo dominio":** the session is kept with its time, but its URL becomes
+  `https://<host>/` and it loses its title, its search and its video fields (`yt`: the video
+  id and the channel would tell what was read as well as the path). The tracker also asks
+  oEmbed nothing for a video on such a domain, since the answer would be cached in `ytMeta`.
+- **`file://`:** dropped unless the "Registra anche i file" box is ticked.
+- The blacklist wins when a domain is on both lists.
+
+The settings are `{ blacklist, domainOnly, trackFile, minSessionSec }` in
+`chrome.storage.local` under `privacySettings`, not in the database: a blacklisted domain
+must not appear in any table, `meta` included. The lists apply from when they are saved;
+what is already stored does not change (deletion is task M8.2). Entries are stored as bare
+host names: whatever the owner types (`https://www.Banca.it/conto`) is reduced to
+`banca.it`, and an entry that is not a domain is refused with a message. The phone syncs
+report as written only the sessions the filter kept.
 
 ## YouTube content script
 
@@ -463,7 +497,7 @@ view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#dia
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
 "Oggi", "Settimana / Mese", "Esplora", "Categorie" and "Diario" are built, and
-"Impostazioni" has its "Sincronizzazioni" section.
+"Impostazioni" has its "Sincronizzazioni" and "Privacy" sections.
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -535,6 +569,11 @@ so the visit sync is off) and `meta.ytHistoryNoVideosWarning` (no video for 24 h
 them, the spec's assumption (B3a, "Presupposto"): other computers synced to the same Google
 account would count as "telefono". The section reads `meta` when the view opens and every
 30 s.
+
+The "Privacy" section is a form: the blacklist and the "solo dominio" list (one domain per
+line), the `file://` box and the minimum session length in seconds (0 to 600, default 3).
+"Salva" stores them in `chrome.storage.local` (see "Privacy filter"); the form is filled
+when the view opens, not by the automatic refreshes, so what is being typed stays.
 
 "Categorie" (pure `dashboard/categories-model.js`) lists unclassified domains and YouTube
 channels sorted by total time ("Da classificare"): clicking any category saves an override

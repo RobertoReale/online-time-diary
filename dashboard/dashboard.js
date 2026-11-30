@@ -36,7 +36,14 @@ import {
   splitCategoryBars,
   splitCategoryStack,
 } from './estimates-model.js';
-import { SYNC_META_KEYS, OTHER_COMPUTERS_NOTE, syncSources } from './settings-model.js';
+import {
+  SYNC_META_KEYS,
+  OTHER_COMPUTERS_NOTE,
+  privacyFormValues,
+  readPrivacyForm,
+  syncSources,
+} from './settings-model.js';
+import { PRIVACY_SETTINGS_KEY } from '../shared/privacy.js';
 import {
   parsePeriod,
   periodQuery,
@@ -144,7 +151,10 @@ function showCurrentView() {
   else if (view === 'esplora') refreshExplore();
   else if (view === 'categorie') refreshCategories();
   else if (view === 'diario') refreshJournal();
-  else if (view === 'impostazioni') refreshSettings();
+  else if (view === 'impostazioni') {
+    refreshSettings();
+    loadPrivacyForm();
+  }
 }
 
 function renderDevicesValue(node, pcSec, phoneSec) {
@@ -1912,6 +1922,51 @@ async function renderSettings() {
 }
 
 const refreshSettings = createRefresher('impostazioni', renderSettings);
+
+// "Privacy" (spec B7): the blacklist, the "solo dominio" list, file:// and the minimum
+// session length. They live in chrome.storage.local, where the service worker reads them
+// before every write (shared/privacy.js), not in the database. The form is filled when the
+// view opens, not by the refreshes after each write, so what is being typed stays.
+
+function fillPrivacyForm(values) {
+  byId('privacy-blacklist').value = values.blacklist;
+  byId('privacy-domain-only').value = values.domainOnly;
+  byId('privacy-track-file').checked = values.trackFile;
+  byId('privacy-min-sec').value = values.minSessionSec;
+}
+
+async function loadPrivacyForm() {
+  const status = byId('privacy-status');
+  try {
+    const stored = await chrome.storage.local.get(PRIVACY_SETTINGS_KEY);
+    fillPrivacyForm(privacyFormValues(stored[PRIVACY_SETTINGS_KEY]));
+    status.textContent = '';
+  } catch (error) {
+    status.textContent = `Impossibile leggere le impostazioni: ${error?.message ?? error}`;
+  }
+}
+
+byId('privacy-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = byId('privacy-status');
+  const read = readPrivacyForm({
+    blacklist: byId('privacy-blacklist').value,
+    domainOnly: byId('privacy-domain-only').value,
+    trackFile: byId('privacy-track-file').checked,
+    minSessionSec: byId('privacy-min-sec').value,
+  });
+  if (read.error) {
+    status.textContent = read.error;
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ [PRIVACY_SETTINGS_KEY]: read.settings });
+    fillPrivacyForm(privacyFormValues(read.settings));
+    status.textContent = 'Impostazioni salvate.';
+  } catch (error) {
+    status.textContent = `Impossibile salvare: ${error?.message ?? error}`;
+  }
+});
 
 // ---------------------------------------------------------------------------------------
 // "Diario" (spec B5, row "Diario"; B6, "Quando" and "Esportazione")

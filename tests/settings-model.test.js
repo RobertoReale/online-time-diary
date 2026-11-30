@@ -9,6 +9,8 @@ import {
   formatWhen,
   reasonText,
   syncSources,
+  privacyFormValues,
+  readPrivacyForm,
 } from '../dashboard/settings-model.js';
 
 /** Local times (unit tests use local Date constructors, PLAN.md 1). */
@@ -121,4 +123,42 @@ test('syncSources: the unsupported flag, a read without videos and the 24-hour w
 test('the note on other computers says they would count as "telefono"', () => {
   assert.match(OTHER_COMPUTERS_NOTE, /altri computer/);
   assert.match(OTHER_COMPUTERS_NOTE, /"telefono"/);
+});
+
+// --- Privacy form ------------------------------------------------------------------------
+
+test('privacyFormValues: the defaults are empty lists, file:// off and 3 seconds', () => {
+  assert.deepEqual(privacyFormValues(undefined), { blacklist: '', domainOnly: '', trackFile: false, minSessionSec: '3' });
+  assert.deepEqual(
+    privacyFormValues({ blacklist: ['a.test', 'b.test'], domainOnly: ['banca.it'], trackFile: true, minSessionSec: 5 }),
+    { blacklist: 'a.test\nb.test', domainOnly: 'banca.it', trackFile: true, minSessionSec: '5' },
+  );
+});
+
+test('readPrivacyForm: lists one per line, normalized, and the minimum length', () => {
+  assert.deepEqual(
+    readPrivacyForm({
+      blacklist: 'https://www.Site-B.test/x\n\n',
+      domainOnly: 'banca.it, salute.it',
+      trackFile: true,
+      minSessionSec: ' 10 ',
+    }),
+    { settings: { blacklist: ['site-b.test'], domainOnly: ['banca.it', 'salute.it'], trackFile: true, minSessionSec: 10 } },
+  );
+  assert.equal(readPrivacyForm({ blacklist: '', domainOnly: '', trackFile: false, minSessionSec: '0' }).settings.minSessionSec, 0);
+});
+
+test('readPrivacyForm refuses an entry that is not a domain and an invalid minimum length', () => {
+  assert.equal(readPrivacyForm({ blacklist: 'site-b.test\na_b', minSessionSec: '3' }).error, 'Lista nera: non è un dominio: a_b.');
+  assert.equal(
+    readPrivacyForm({ domainOnly: 'a_b c_d', minSessionSec: '3' }).error,
+    'Lista "solo dominio": non sono domini: a_b, c_d.',
+  );
+  for (const bad of ['', '-1', '2.5', 'tre', '601']) {
+    assert.equal(
+      readPrivacyForm({ blacklist: '', domainOnly: '', minSessionSec: bad }).error,
+      'La durata minima deve essere un numero intero di secondi da 0 a 600.',
+      bad,
+    );
+  }
 });

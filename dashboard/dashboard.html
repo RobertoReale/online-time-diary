@@ -551,6 +551,35 @@
         <div class="sync-sources" id="sync-sources"></div>
         <p class="sync-note" id="sync-note"></p>
       </section>
+
+      <section class="card" aria-labelledby="privacy-title">
+        <h3 id="privacy-title">Privacy</h3>
+        <p class="muted section-hint">Un dominio per riga; ogni dominio comprende i suoi sottodomini. Le modifiche valgono da quando le salvi: quello che è già registrato non cambia.</p>
+        <form class="privacy-form" id="privacy-form" novalidate>
+          <div class="privacy-lists">
+            <label class="field">
+              <span>Lista nera: domini mai registrati</span>
+              <textarea id="privacy-blacklist" rows="5" spellcheck="false" autocomplete="off" placeholder="esempio.it"></textarea>
+            </label>
+            <label class="field">
+              <span>Lista "solo dominio": si salva solo il nome del sito, senza indirizzo completo né titolo</span>
+              <textarea id="privacy-domain-only" rows="5" spellcheck="false" autocomplete="off" placeholder="banca.it"></textarea>
+            </label>
+          </div>
+          <label class="privacy-check">
+            <input type="checkbox" id="privacy-track-file">
+            Registra anche i file aperti nel browser (indirizzi file://)
+          </label>
+          <label class="field privacy-min">
+            <span>Durata minima di una sessione (secondi)</span>
+            <input type="number" id="privacy-min-sec" min="0" max="600" step="1" inputmode="numeric">
+          </label>
+          <div class="privacy-actions">
+            <button type="submit" class="btn btn-primary" id="privacy-save">Salva</button>
+            <span id="privacy-status" class="muted" role="status"></span>
+          </div>
+        </form>
+      </section>
     </section>
   </main>
 </body>

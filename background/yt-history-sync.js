@@ -498,7 +498,8 @@ export function noVideosState({ noVideosSince, found, readAt }) {
  * the YT_HISTORY_SYNC_ALARM alarm.
  *
  * `store` gives `getMeta(key)`, `setMeta(key, value)`, `putSessions(records)` (the write
- * path every session goes through: classifier, ytSeen rows, summaries),
+ * path every session goes through: privacy filter, classifier, ytSeen rows, summaries;
+ * it resolves to the records it wrote),
  * `pcVideoKeys(days)` (the `videoId|day` keys of the PC's video sessions on those days) and
  * `seenKeys(keys)` (those of `keys` already in ytSeen). `request(url, init)` makes the
  * page request of mode 1; `now` is the clock.
@@ -545,8 +546,10 @@ export function createYtHistorySync({ chrome, store, request, now = () => Date.n
     const keys = [...new Set(dated.map((video) => videoDayKey(video.videoId, video.day)))];
     const [pcVideoDays, ytSeen] = await Promise.all([store.pcVideoKeys(days), store.seenKeys(keys)]);
     const records = decideNewSessions(videos, { pcVideoDays, ytSeen, readAt });
-    if (records.length > 0) await store.putSessions(records);
-    return records.length;
+    if (records.length === 0) return 0;
+    // The write's privacy filter may drop records; a store that does not say counts them all.
+    const written = await store.putSessions(records);
+    return Array.isArray(written) ? written.length : records.length;
   }
 
   async function read() {

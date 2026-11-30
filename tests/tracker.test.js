@@ -34,11 +34,15 @@ async function setup({
   db = { sessions: new Map(), paused: undefined, ytMeta: new Map() },
   local,
   lookupMeta,
+  settings,
 } = {}) {
   const { chrome, state } = createFakeChrome();
   if (local) Object.assign(state.local, structuredClone(local));
   const clock = { now: start };
   const store = {
+    // The privacy settings of "Impostazioni"; given only when a test passes `settings`
+    // (an object it may change later, as the owner would).
+    ...(settings ? { getSettings: async () => structuredClone(settings) } : {}),
     async putSessions(records) {
       for (const record of records) db.sessions.set(record.id, structuredClone(record));
     },
@@ -943,4 +947,97 @@ test('readHeartbeat refuses anything but a well-formed heartbeat; videoMayContin
   assert.equal(videoMayContinue('idle', true), true);
   assert.equal(videoMayContinue('idle', false), false);
   assert.equal(videoMayContinue('locked', true), false);
+});
+
+// --- Privacy settings (spec B7; B1 file:// and minimum length) --------------------------
+
+test('the minimum session length comes from the settings, read again at every event', async () => {
+  const settings = { minSessionSec: 10 };
+  const env = await setup({ settings });
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  env.advance(8);
+  await activate(env, { id: 11, url: SITE_B, title: 'Sito B' });
+  assert.deepEqual(env.sessions(), [], 'shorter than 10 s: dropped');
+
+  settings.minSessionSec = 5;
+  env.advance(8);
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  assert.deepEqual(
+    env.sessions().map((s) => [s.domain, s.durationSec]),
+    [['site-b.test', 8]],
+  );
+});
+
+test('without settings the minimum is 3 s; an invalid stored value falls back to 3 s', async () => {
+  const env = await setup({ settings: { minSessionSec: 'molti' } });
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  env.advance(2);
+  await activate(env, { id: 11, url: SITE_B, title: 'Sito B' });
+  env.advance(3);
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  assert.deepEqual(
+    env.sessions().map((s) => [s.domain, s.durationSec]),
+    [['site-b.test', 3]],
+  );
+});
+
+test('file:// pages are recorded only when the settings say so', async () => {
+  const FILE = 'file:///C:/Users/documento.html';
+  const settings = { trackFile: false };
+  const env = await setup({ settings });
+  await activate(env, { id: 10, url: FILE, title: 'documento.html' });
+  assert.equal(env.current(), null);
+
+  settings.trackFile = true;
+  await env.alarm();
+  assert.equal(env.current().data.url, FILE);
+  env.advance(10);
+  await activate(env, { id: 11, url: SITE_A, title: 'Sito A' });
+  assert.deepEqual(
+    env.sessions().map((s) => [s.url, s.title, s.durationSec]),
+    [[FILE, 'documento.html', 10]],
+  );
+  assert.equal(tabActivityData({ url: FILE, title: 'x' }), null, 'ignored by default');
+  assert.deepEqual(tabActivityData({ url: FILE, title: 'x' }, 'foreground', { trackFile: true }), {
+    url: FILE,
+    title: 'x',
+    mode: 'foreground',
+  });
+});
+
+test('a blacklisted domain (subdomains included) is never the current activity', async () => {
+  const env = await setup({ settings: { blacklist: ['site-b.test'] } });
+  await activate(env, { id: 10, url: SITE_A, title: 'Sito A' });
+  env.advance(10);
+  await activate(env, { id: 11, url: 'https://www.site-b.test/conto', title: 'Il mio conto' });
+  assert.equal(env.current(), null);
+  assert.ok(!JSON.stringify(env.state.session).includes('site-b'));
+  assert.ok(!JSON.stringify(env.state.local).includes('site-b'));
+  env.advance(10);
+  await activate(env, { id: 12, url: 'https://mail.site-b.test/', title: 'Posta' });
+  assert.equal(env.current(), null);
+  await env.tracker.flush();
+  assert.deepEqual(
+    env.sessions().map((s) => [s.domain, s.durationSec]),
+    [['site-a.test', 10]],
+  );
+});
+
+test('a blacklisted YouTube opens no video activity; a "solo dominio" YouTube asks oEmbed nothing', async () => {
+  const asked = [];
+  const lookupMeta = async (videoId) => {
+    asked.push(videoId);
+    return { title: 'Titolo oEmbed', channel: 'Canale oEmbed', channelUrl: null };
+  };
+  const blocked = await setup({ settings: { blacklist: ['youtube.com'] }, lookupMeta });
+  await openWatchPage(blocked);
+  await beat(blocked, { playing: true });
+  assert.deepEqual(videos(blocked), {});
+
+  const domainOnly = await setup({ settings: { domainOnly: ['youtube.com'] }, lookupMeta });
+  await openWatchPage(domainOnly);
+  await beat(domainOnly, { playing: true, channel: null });
+  assert.equal(Object.keys(videos(domainOnly)).length, 1, 'the time is still recorded');
+  assert.deepEqual(asked, []);
+  assert.equal(domainOnly.db.ytMeta.size, 0);
 });
