@@ -69,7 +69,8 @@ successiva.
      segnati sul foglio;
    - la colonna "Dispositivo" dice `pc`, "Fonte" dice `tab`, "Modalità" dice `foreground`.
 8. Cose che è normale **non** trovare nell'elenco:
-   - le visite più brevi di 3 secondi;
+   - le visite più brevi di 3 secondi (o della durata minima scelta in "Impostazioni" →
+     "Privacy");
    - le pagine interne di Chrome (`chrome://...`, la pagina "Nuova scheda") e la pagina di
      debug stessa;
    - il tempo in cui il computer è rimasto senza essere usato per più di un minuto;

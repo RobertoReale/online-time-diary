@@ -224,6 +224,27 @@ test('the adapter searches from one hour before the last read, then stores the r
   assert.equal(db.meta.get(LAST_HISTORY_SYNC_KEY), at(12, 0));
 });
 
+test('the written count is what the write kept after its privacy filter', async () => {
+  const { chrome, state, sync } = setup({ now: at(12, 0) });
+  addPage(state, 'https://site-a.test/', 'Sito A', [visit(1, at(11, 50))]);
+  addPage(state, 'https://site-b.test/', 'Sito B', [visit(2, at(11, 52))]);
+  // The service worker's putSessions resolves to the records it wrote: here site-b is
+  // blacklisted.
+  const meta = new Map();
+  const filtering = createHistorySync({
+    chrome,
+    store: {
+      getMeta: async (key) => meta.get(key),
+      setMeta: async (key, value) => meta.set(key, value),
+      putSessions: async (records) => records.filter((record) => record.domain !== 'site-b.test'),
+    },
+    now: () => at(12, 0),
+  });
+  assert.deepEqual(await filtering.run(), { status: 'ok', written: 1 });
+  // A store that resolves to nothing: every record counts.
+  assert.deepEqual(await sync.run(), { status: 'ok', written: 2 });
+});
+
 test('the first read looks back one hour from now', async () => {
   const { state, db, sync } = setup({ now: at(12, 0) });
   addPage(state, 'https://site-a.test/', 'Sito A', [visit(1, at(10, 30)), visit(2, at(11, 30))]);

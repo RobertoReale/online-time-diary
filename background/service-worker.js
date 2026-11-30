@@ -18,6 +18,7 @@ import {
   stepReclassification,
 } from './classifier.js';
 import { DEFAULT_RULES } from '../shared/categories.js';
+import { PRIVACY_SETTINGS_KEY, applyPrivacy, normalizePrivacySettings } from '../shared/privacy.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
 // extension's errors instead of at the first write.
@@ -82,20 +83,38 @@ function daysOf(records) {
 }
 
 /**
+ * The privacy settings of "Impostazioni" (spec B7), from chrome.storage.local and not from
+ * the database: a blacklisted domain is never written to the database, the list included.
+ */
+async function privacySettings() {
+  const stored = await chrome.storage.local.get(PRIVACY_SETTINGS_KEY);
+  return normalizePrivacySettings(stored[PRIVACY_SETTINGS_KEY]);
+}
+
+/**
  * Writes session records, classifying them when `classifySessions` is true (every live
  * write; `diarioDebug.seed` leaves seeded categories as given), with the ytSeen row of
  * every video and day among them (spec B2) when `ytSeen` is true, then the summaries of
  * their days, and announces those days. Today is among them whenever the tracker writes;
  * a session closed across midnight, or after a sleep, also touches the day before, whose
  * stored summary would otherwise stay behind.
+ *
+ * Every session reaches the database through here, and here first through applyPrivacy
+ * (PLAN.md invariant 12): a blacklisted domain is dropped before anything (session, ytSeen
+ * row, summary) is derived from it, a "solo dominio" one is stripped to its domain.
+ * Resolves to the records written.
  */
-async function writeSessions(records, { ytSeen = false, classifySessions = false } = {}) {
-  if (records.length === 0) return;
+async function writeSessions(input, { ytSeen = false, classifySessions = false } = {}) {
+  if (input.length === 0) return [];
+  // Read before the transaction: Dexie ends a transaction that awaits anything else.
+  const settings = await privacySettings();
+  const records = input.map((record) => applyPrivacy(record, settings)).filter(Boolean);
+  if (records.length === 0) return [];
   const days = daysOf(records);
   const tables = classifySessions
     ? [db.sessions, db.ytSeen, db.summaries, db.rules, db.overrides]
     : [db.sessions, db.ytSeen, db.summaries];
-  await db.transaction('rw', tables, async () => {
+  const written = await db.transaction('rw', tables, async () => {
     let toWrite = records;
     if (classifySessions) {
       const [rules, overrides] = await Promise.all([db.rules.toArray(), db.overrides.toArray()]);
@@ -105,11 +124,13 @@ async function writeSessions(records, { ytSeen = false, classifySessions = false
     const seen = ytSeen ? ytSeenEntries(toWrite) : [];
     if (seen.length > 0) await db.ytSeen.bulkPut(seen);
     await refreshSummaries(days);
+    return toWrite;
   });
   await announce(days);
+  return written;
 }
 
-/** The tracker's write. */
+/** The live write of the tracker and of both syncs. Resolves to the records written. */
 function putSessions(records) {
   return writeSessions(records, { ytSeen: true, classifySessions: true });
 }
@@ -200,6 +221,7 @@ const tracker = createTracker({
   chrome,
   store: {
     putSessions,
+    getSettings: privacySettings,
     getPaused: () => getMeta('paused'),
     clearPaused: () => db.meta.delete('paused'),
     getYtMeta: (videoId) => db.ytMeta.get(videoId),
@@ -314,8 +336,9 @@ self.diarioDebug = {
   },
 
   /**
-   * Stores the given session records as they are; a record with an existing id replaces
-   * it. Like every write, it recomputes the summaries of their days and sends
+   * Stores the given session records as they are, except for the privacy filter every
+   * write applies (blacklist, "solo dominio", `file://`); a record with an existing id
+   * replaces it. Like every write, it recomputes the summaries of their days and sends
    * `data-changed` (throttled).
    */
   async seed(sessions) {

@@ -140,7 +140,8 @@ export function remoteSessions(visits, startTime, now) {
  * The adapter (spec B3a): reads the synced history on the HISTORY_SYNC_ALARM alarm.
  *
  * `store` gives `getMeta(key)`, `setMeta(key, value)` and `putSessions(records)`, the
- * write path every session goes through (classifier, ytSeen, summaries). `now` is the
+ * write path every session goes through (privacy filter, classifier, ytSeen, summaries),
+ * which resolves to the records it wrote. `now` is the
  * clock.
  */
 export function createHistorySync({ chrome, store, now = () => Date.now() }) {
@@ -170,14 +171,15 @@ export function createHistorySync({ chrome, store, now = () => Date.now() }) {
       for (const visit of found) visits.push({ ...visit, url: item.url, title: item.title ?? '' });
     }
     const records = remoteSessions(visits, startTime, readAt);
-    if (records.length > 0) await store.putSessions(records);
+    const written = records.length > 0 ? await store.putSessions(records) : [];
     // Only visits that carried isLocal prove this Chrome has the field: a read that saw no
     // visit at all proves nothing and leaves the flag as it is.
     if (visits.length > 0 && (await store.getMeta(HISTORY_SYNC_UNSUPPORTED_KEY))) {
       await store.setMeta(HISTORY_SYNC_UNSUPPORTED_KEY, false);
     }
     await store.setMeta(LAST_HISTORY_SYNC_KEY, readAt);
-    return { status: 'ok', written: records.length };
+    // The write's privacy filter may drop records; a store that does not say counts them all.
+    return { status: 'ok', written: Array.isArray(written) ? written.length : records.length };
   }
 
   /**
