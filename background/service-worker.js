@@ -2,8 +2,9 @@
 // starts it again on the next event, so it keeps no important state only in memory
 // (PLAN.md invariant 4). It logs nothing when everything works.
 
-import { db, getMeta, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
+import { db, getMeta, setMeta, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
 import { createTracker } from './tracker.js';
+import { createHistorySync } from './history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
 import {
@@ -209,6 +210,16 @@ tracker.register().catch((error) => {
   console.error('Diario Attività: impossibile avviare il tracciamento delle schede.', error);
 });
 
+// The phone's Chrome visits, read from the synced history every 15 minutes (spec B3a).
+// They are written like the tracker's sessions: classified, with their ytSeen rows.
+const historySync = createHistorySync({
+  chrome,
+  store: { getMeta, setMeta, putSessions },
+});
+historySync.register().catch((error) => {
+  console.error('Diario Attività: impossibile avviare la lettura della cronologia sincronizzata.', error);
+});
+
 // Hooks for the debug page and the end-to-end tests, which call them through
 // serviceWorker.evaluate() (PLAN.md, "Project conventions"). They never send anything
 // anywhere.
@@ -228,6 +239,14 @@ self.diarioDebug = {
    */
   setIdleOverride(state) {
     return tracker.setIdleOverride(state);
+  },
+
+  /**
+   * Reads the synced history now, as the alarm does every 15 minutes (spec B3a).
+   * Resolves to `{ status: 'ok' | 'unsupported', written }`.
+   */
+  historySync() {
+    return historySync.run();
   },
 
   /** Every stored session, oldest first. */
