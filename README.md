@@ -55,7 +55,7 @@ The tests never reach the internet: the `context` fixture aborts every request t
 one of the extension's own files, and `routeFixtures` aborts every URL not in its map.
 Tests drive the service worker through `serviceWorker.evaluate(...)` and the debug hooks
 in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `summary(day)`,
-`clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`).
+`clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`, `ytHistorySync()`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -78,7 +78,8 @@ background/
   summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
-  yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days)
+  yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
+                       deduplication into phone sessions; alarm adapter (modes 1 and 2)
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
@@ -119,6 +120,7 @@ tests/
   explore-model.test.js  unit tests for dashboard/explore-model.js
   history-sync.test.js  unit tests for background/history-sync.js: selection, estimates, ids, adapter
   yt-history-parser.test.js  unit tests for the parser in background/yt-history-sync.js, on the synthetic page
+  yt-history-sync.test.js    unit tests for deduplication, estimates and the adapter of background/yt-history-sync.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -281,7 +283,7 @@ read at once.
 ## YouTube history page parser
 
 `background/yt-history-sync.js` holds the pure parser of `https://www.youtube.com/feed/history`
-(spec B3b, "Lettura della pagina"); nothing reads the page yet. `extractInitialData(html)`
+(spec B3b, "Lettura della pagina"); the next section says how the page is read. `extractInitialData(html)`
 returns the object assigned by `var ytInitialData = {...};` (or `window["ytInitialData"]`),
 or null; the end of the JSON is found by matching brackets outside strings, so a title
 holding `};` does not cut it. `collectVideos(data, now)` walks that object in document
@@ -303,6 +305,37 @@ day, and the videos before the first header, give a null day: a day is never gue
 a weekday name (the last such day before today, one to seven days back), "27 nov" /
 "Nov 27" (abbreviated or full month, optional year). A date without a year is never after
 today, so "27 dic" read on 3 January is December of the year before.
+
+## YouTube history sync
+
+Every 20 minutes (alarm `yt-history-sync`) the adapter of `background/yt-history-sync.js`
+reads the history page (spec B3b, modes 1 and 2; mode 3, a background tab, is not built).
+Mode 1: the service worker requests `https://www.youtube.com/feed/history` with
+`credentials: 'include'`. When that brings no video (a sign-in page, an error status, a
+failed request, a page without videos), mode 2 sends the message `yt-history-read` to the
+content script of an open YouTube tab (discarded tabs skipped; a tab whose script does not
+answer is passed over for the next), which requests the same URL from the page's origin and
+answers `{ ok, status, url, html }`. These two are the only `/feed/history` requests.
+`readHistoryPage` parses the HTML and says why there is no video: `signed-out` (the
+response came from, or links to, Google's sign-in), `no-initial-data`, `no-videos`; the
+adapter adds `http-<status>`, `request-failed`, `no-youtube-tab`, `no-content-script`.
+
+The pure `decideNewSessions(videos, { pcVideoDays, ytSeen, readAt })` skips a video when
+the PC has a session of it on the same day (`pcVideoDays`, `videoId|day` keys of sessions
+with `device: 'pc'`), when its `videoId|day` is in `ytSeen`, when it appeared earlier in
+the same list, and when its day is unknown (`day: null`). Every other video becomes a
+session `id: 'yt-<videoId>-<day>'`, `device: 'phone'`, `source: 'yt_account'`,
+`estimated: true`: a video of today starts at the read time (`timePrecision: 'approx'`),
+one of a past day at local noon (`'day'`). The estimated duration is the video's, capped at
+20 minutes; a Short counts 30 seconds; a video whose duration the page does not give (a
+live stream) counts the cap. An estimate that would cross midnight ends there. The records
+go through the tracker's write path, whose `ytSeen` rows make the next read skip them.
+
+Each read stores in `meta`: `ytHistoryLastRead` (`{ at, mode: 'worker' | 'tab' | null,
+videos, written, reasons: { worker, tab } }`), `lastYtHistoryVideoAt` (the last read that
+found a video, new or not), `ytHistoryNoVideosSince` (the first of the current run of
+reads without a video, null after a read with one) and `ytHistoryNoVideosWarning`, true
+once that run has lasted 24 hours. `diarioDebug.ytHistorySync()` runs a read at once.
 
 ## Daily summary
 

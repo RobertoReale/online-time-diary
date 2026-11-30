@@ -5,6 +5,7 @@
 import { db, getMeta, setMeta, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
 import { createTracker } from './tracker.js';
 import { createHistorySync } from './history-sync.js';
+import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
 import {
@@ -220,6 +221,35 @@ historySync.register().catch((error) => {
   console.error('Diario Attività: impossibile avviare la lettura della cronologia sincronizzata.', error);
 });
 
+// The request function of mode 1 of the YouTube history read (spec B3b), which lets through
+// no other URL: this is one of the only two requests the extension may make (invariant 1).
+function historyPageRequest(url, init) {
+  return url === 'https://www.youtube.com/feed/history' ? fetch(url, init) : Promise.reject(new Error(`refused: ${url}`));
+}
+
+// Videos watched with the YouTube account on any device, read from the history page every
+// 20 minutes (spec B3b). They are written like the tracker's sessions: classified, with
+// their ytSeen rows, which is what makes the next read skip them.
+const ytHistorySync = createYtHistorySync({
+  chrome,
+  store: {
+    getMeta,
+    setMeta,
+    putSessions,
+    async pcVideoKeys(days) {
+      return pcVideoDayKeys(await db.sessions.where('day').anyOf(days).toArray());
+    },
+    async seenKeys(keys) {
+      const rows = await db.ytSeen.bulkGet(keys);
+      return new Set(rows.filter(Boolean).map((row) => row.key));
+    },
+  },
+  request: historyPageRequest,
+});
+ytHistorySync.register().catch((error) => {
+  console.error('Diario Attività: impossibile avviare la lettura della cronologia di YouTube.', error);
+});
+
 // Hooks for the debug page and the end-to-end tests, which call them through
 // serviceWorker.evaluate() (PLAN.md, "Project conventions"). They never send anything
 // anywhere.
@@ -247,6 +277,14 @@ self.diarioDebug = {
    */
   historySync() {
     return historySync.run();
+  },
+
+  /**
+   * Reads the YouTube history page now, as the alarm does every 20 minutes (spec B3b).
+   * Resolves to the outcome stored in `meta.ytHistoryLastRead`.
+   */
+  ytHistorySync() {
+    return ytHistorySync.run();
   },
 
   /** Every stored session, oldest first. */

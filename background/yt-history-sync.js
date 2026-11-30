@@ -1,16 +1,23 @@
 // Videos watched with the YouTube account on any device, read from the page
 // https://www.youtube.com/feed/history (spec B3b, "Lettura della pagina").
 //
-// This file holds the pure part: it turns the page's HTML into a list of videos, each with
-// the day of the section it sits in. It never touches chrome.* or the network: the caller
-// passes the HTML and the clock, so node --test drives it with a hand-built page
-// (tests/fixtures/feed-history-synthetic.html, tests/yt-history-parser.test.js).
+// The pure part turns the page's HTML into a list of videos, each with the day of the
+// section it sits in (collectVideos), and decides which of them become new phone sessions
+// (decideNewSessions, spec B3b "Deduplica e salvataggio"). It never touches chrome.* or the
+// network: the caller passes the HTML, the stored keys and the clock, so node --test drives
+// it with a hand-built page (tests/fixtures/feed-history-synthetic.html,
+// tests/yt-history-parser.test.js, tests/yt-history-sync.test.js).
+//
+// Only the adapter, createYtHistorySync, requests the page and calls chrome.tabs and
+// chrome.alarms (PLAN.md section 1). Its request for /feed/history and the content
+// script's are the only ones the extension makes for B3b (PLAN.md invariant 1).
 //
 // YouTube changes the structure of this page often (videoRenderer, lockupViewModel,
 // reelItemRenderer, shortsLockupViewModel, ...), so the walk looks for what a video is
 // made of, an id next to a title, and not for the names of the objects that hold it.
 
-import { localDay } from '../shared/utils.js';
+import { domainOf, localDay, nextLocalMidnight } from '../shared/utils.js';
+import { DEFAULT_CATEGORY } from './sessions.js';
 
 /** Where the page assigns its data: `var ytInitialData = {...};` (or `window["ytInitialData"] = {...};`). */
 const INITIAL_DATA_ASSIGNMENT = /(?:\bvar\s+ytInitialData|\bwindow\s*\[\s*["']ytInitialData["']\s*\])\s*=\s*/g;
@@ -312,4 +319,281 @@ export function collectVideos(data, now) {
 
   walk(data);
   return videos;
+}
+
+// --- Deduplication and saving (spec B3b, "Deduplica e salvataggio") ---------------------
+
+/** Name of the alarm that reads the history page (spec B3b: every 20 minutes). */
+export const YT_HISTORY_SYNC_ALARM = 'yt-history-sync';
+
+/** The alarm period, in minutes. */
+export const YT_HISTORY_SYNC_PERIOD_MIN = 20;
+
+/** The message that asks the content script of a YouTube tab to read the page (mode 2). */
+export const YT_HISTORY_READ_MESSAGE = 'yt-history-read';
+
+/** The tabs mode 2 may ask: the pages the content script runs on. */
+export const YOUTUBE_TABS = 'https://www.youtube.com/*';
+
+/** The longest estimated duration of a video seen on the phone. */
+export const MAX_VIDEO_ESTIMATE_SEC = 20 * 60;
+
+/** The estimated duration of a Short. */
+export const SHORT_ESTIMATE_SEC = 30;
+
+/** Reads that find no video for this long set the warning flag (spec, "Limiti noti e rischi"). */
+export const NO_VIDEOS_WARNING_MS = 24 * 60 * 60 * 1000;
+
+/** The `meta` key holding the time of the last read that found at least one video. */
+export const LAST_YT_HISTORY_VIDEO_KEY = 'lastYtHistoryVideoAt';
+
+/** The `meta` key holding the outcome of the last read (see createYtHistorySync's run). */
+export const YT_HISTORY_LAST_READ_KEY = 'ytHistoryLastRead';
+
+/** The `meta` key holding the time of the first read of the current run of reads with no video. */
+export const YT_HISTORY_NO_VIDEOS_SINCE_KEY = 'ytHistoryNoVideosSince';
+
+/** The `meta` key set to true while reads have found no video for NO_VIDEOS_WARNING_MS. */
+export const YT_HISTORY_WARNING_KEY = 'ytHistoryNoVideosWarning';
+
+/** The `videoId|day` key of a video on a day, as in the ytSeen table. */
+export function videoDayKey(videoId, day) {
+  return `${videoId}|${day}`;
+}
+
+/** The `videoId|day` keys of the PC's sessions of a YouTube video among `sessions`. */
+export function pcVideoDayKeys(sessions) {
+  const keys = new Set();
+  for (const session of sessions) {
+    if (session?.device === 'pc' && session.yt?.videoId && session.day) keys.add(videoDayKey(session.yt.videoId, session.day));
+  }
+  return keys;
+}
+
+/**
+ * The estimated watch time of a video seen on the phone, in seconds: 30 s for a Short,
+ * otherwise the video's duration capped at MAX_VIDEO_ESTIMATE_SEC. A video whose duration
+ * the page does not give (a live stream, a missing badge) counts as the cap.
+ */
+export function estimatedDurationSec(video) {
+  if (video.isShort) return SHORT_ESTIMATE_SEC;
+  if (Number.isFinite(video.durationSec) && video.durationSec > 0) return Math.min(video.durationSec, MAX_VIDEO_ESTIMATE_SEC);
+  return MAX_VIDEO_ESTIMATE_SEC;
+}
+
+/** Local noon of `YYYY-MM-DD`, in ms. */
+function noonOf(day) {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year, month - 1, date, 12, 0).getTime();
+}
+
+/** The session record of a video first seen on `video.day` by the read at `readAt`. */
+function videoToSession(video, readAt, today) {
+  const { videoId, day } = video;
+  const isToday = day === today;
+  // Today: the read is within about 20 minutes of the viewing. A past day: only the day is known.
+  const start = isToday ? Math.round(readAt) : noonOf(day);
+  const end = Math.min(start + estimatedDurationSec(video) * 1000, nextLocalMidnight(start));
+  const url = video.isShort ? `https://www.youtube.com/shorts/${videoId}` : `https://www.youtube.com/watch?v=${videoId}`;
+  return {
+    id: `yt-${videoId}-${day}`,
+    start,
+    end,
+    durationSec: Math.round((end - start) / 1000),
+    day,
+    device: 'phone',
+    source: 'yt_account',
+    url,
+    domain: domainOf(url),
+    title: video.title ?? '',
+    mode: 'foreground',
+    timePrecision: isToday ? 'approx' : 'day',
+    estimated: true,
+    category: DEFAULT_CATEGORY,
+    categorySource: 'default',
+    yt: {
+      videoId,
+      channel: video.channel ?? null,
+      channelUrl: null,
+      isShort: Boolean(video.isShort),
+      videoDurationSec: Number.isFinite(video.durationSec) && video.durationSec > 0 ? video.durationSec : null,
+      watchedSec: null,
+      maxPositionSec: null,
+    },
+    search: null,
+    updatedAt: readAt,
+  };
+}
+
+/**
+ * The new phone sessions among the videos of a read made at `readAt` (spec B3b,
+ * "Deduplica e salvataggio"). A video is skipped when the PC has a session of it on the
+ * same day (`pcVideoDays`, `videoId|day` keys: it was watched on the PC), when its
+ * `videoId|day` is already in `ytSeen` (an earlier read recorded it), when it appeared
+ * earlier in the same list, and when its day is unknown (`day: null`, collectVideos never
+ * guesses one). Every other video becomes a session `device: 'phone'`,
+ * `source: 'yt_account'`, `estimated: true`, with the deterministic id `yt-<videoId>-<day>`
+ * (PLAN.md invariant 9). Today's videos start at `readAt` (`timePrecision: 'approx'`), a past
+ * day's at its local noon (`'day'`); the duration is estimatedDurationSec, cut at midnight.
+ */
+export function decideNewSessions(videos, { pcVideoDays = [], ytSeen = [], readAt }) {
+  const onPc = new Set(pcVideoDays);
+  const seen = new Set(ytSeen);
+  const today = localDay(readAt);
+  const records = [];
+  for (const video of videos) {
+    if (!video?.videoId || typeof video.day !== 'string') continue;
+    const key = videoDayKey(video.videoId, video.day);
+    if (onPc.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    records.push(videoToSession(video, readAt, today));
+  }
+  return records;
+}
+
+/** True when the response is Google's sign-in page, or links to it in place of a history. */
+export function isSignInPage(html, url) {
+  if (typeof url === 'string' && url.startsWith('https://accounts.google.com/')) return true;
+  return typeof html === 'string' && html.includes('accounts.google.com/ServiceLogin');
+}
+
+/**
+ * The videos of a history page read at `now` (`url` is the address the response came from,
+ * after redirects), with `reason` null when there is at least one, otherwise why there is
+ * none: 'signed-out', 'no-initial-data' (no ytInitialData in the HTML) or 'no-videos'.
+ */
+export function readHistoryPage(html, { url = null, now }) {
+  const data = typeof html === 'string' ? extractInitialData(html) : null;
+  const videos = data ? collectVideos(data, now) : [];
+  if (videos.length > 0) return { videos, reason: null };
+  if (isSignInPage(html, url)) return { videos, reason: 'signed-out' };
+  return { videos, reason: data ? 'no-videos' : 'no-initial-data' };
+}
+
+/**
+ * The warning state after a read at `readAt` that found `found` videos, given the start of
+ * the current run of reads with none (`noVideosSince`, null when the last read found some).
+ * The flag is set once that run has lasted NO_VIDEOS_WARNING_MS; a read with a video clears it.
+ */
+export function noVideosState({ noVideosSince, found, readAt }) {
+  if (found > 0) return { noVideosSince: null, warning: false };
+  const since = Number.isFinite(noVideosSince) ? Math.min(noVideosSince, readAt) : readAt;
+  return { noVideosSince: since, warning: readAt - since >= NO_VIDEOS_WARNING_MS };
+}
+
+/**
+ * The adapter (spec B3b, modes 1 and 2; mode 3 is not built): reads the history page on
+ * the YT_HISTORY_SYNC_ALARM alarm.
+ *
+ * `store` gives `getMeta(key)`, `setMeta(key, value)`, `putSessions(records)` (the write
+ * path every session goes through: classifier, ytSeen rows, summaries),
+ * `pcVideoKeys(days)` (the `videoId|day` keys of the PC's video sessions on those days) and
+ * `seenKeys(keys)` (those of `keys` already in ytSeen). `request(url, init)` makes the
+ * page request of mode 1; `now` is the clock.
+ */
+export function createYtHistorySync({ chrome, store, request, now = () => Date.now() }) {
+  let queue = Promise.resolve();
+
+  // Mode 1: the service worker asks for the page itself, with the browser's cookies.
+  async function fromWorker(readAt) {
+    let response;
+    try {
+      response = await request('https://www.youtube.com/feed/history', { credentials: 'include' });
+    } catch {
+      return { videos: [], reason: 'request-failed' };
+    }
+    if (!response.ok) return { videos: [], reason: `http-${response.status}` };
+    return readHistoryPage(await response.text(), { url: response.url, now: readAt });
+  }
+
+  // Mode 2: the content script of an open YouTube tab asks for it from the page's origin.
+  async function fromTab(readAt) {
+    const tabs = await chrome.tabs.query({ url: YOUTUBE_TABS });
+    // A discarded tab runs no script; a tab opened before the extension has none.
+    const open = tabs.filter((tab) => Number.isInteger(tab.id) && !tab.discarded);
+    if (open.length === 0) return { videos: [], reason: 'no-youtube-tab' };
+    for (const tab of open) {
+      let answer;
+      try {
+        answer = await chrome.tabs.sendMessage(tab.id, { type: YT_HISTORY_READ_MESSAGE });
+      } catch {
+        continue;
+      }
+      if (!answer) continue;
+      if (!answer.ok) return { videos: [], reason: Number.isInteger(answer.status) ? `http-${answer.status}` : 'request-failed' };
+      return readHistoryPage(answer.html, { url: answer.url ?? null, now: readAt });
+    }
+    return { videos: [], reason: 'no-content-script' };
+  }
+
+  async function write(videos, readAt) {
+    const dated = videos.filter((video) => typeof video.day === 'string');
+    if (dated.length === 0) return 0;
+    const days = [...new Set(dated.map((video) => video.day))];
+    const keys = [...new Set(dated.map((video) => videoDayKey(video.videoId, video.day)))];
+    const [pcVideoDays, ytSeen] = await Promise.all([store.pcVideoKeys(days), store.seenKeys(keys)]);
+    const records = decideNewSessions(videos, { pcVideoDays, ytSeen, readAt });
+    if (records.length > 0) await store.putSessions(records);
+    return records.length;
+  }
+
+  async function read() {
+    const readAt = now();
+    const worker = await fromWorker(readAt);
+    // Mode 2 only when mode 1 brought no video: a sign-in page, an error, an empty page.
+    const tab = worker.videos.length > 0 ? null : await fromTab(readAt);
+    const page = tab ?? worker;
+    const found = page.videos.length;
+    const written = found > 0 ? await write(page.videos, readAt) : 0;
+    if (found > 0) await store.setMeta(LAST_YT_HISTORY_VIDEO_KEY, readAt);
+    const state = noVideosState({ noVideosSince: await store.getMeta(YT_HISTORY_NO_VIDEOS_SINCE_KEY), found, readAt });
+    await store.setMeta(YT_HISTORY_NO_VIDEOS_SINCE_KEY, state.noVideosSince);
+    await store.setMeta(YT_HISTORY_WARNING_KEY, state.warning);
+    const outcome = {
+      at: readAt,
+      mode: found === 0 ? null : tab ? 'tab' : 'worker',
+      videos: found,
+      written,
+      reasons: { worker: worker.reason, tab: tab?.reason ?? null },
+    };
+    await store.setMeta(YT_HISTORY_LAST_READ_KEY, outcome);
+    return outcome;
+  }
+
+  /**
+   * Reads the history page (mode 1, then mode 2 when mode 1 found no video) and writes the
+   * new phone sessions. Reads never run at the same time: a second one waits for the first.
+   * Resolves to the outcome also stored in `meta.ytHistoryLastRead`:
+   * `{ at, mode: 'worker' | 'tab' | null, videos, written, reasons: { worker, tab } }`,
+   * where `reasons` says why each mode tried found no video (null when it found some or
+   * did not run).
+   */
+  function run() {
+    const result = queue.then(read, read);
+    queue = result.catch(() => {});
+    return result;
+  }
+
+  /** Creates the alarm unless it exists: Chrome may drop alarms on restart. */
+  async function start() {
+    if (!(await chrome.alarms.get(YT_HISTORY_SYNC_ALARM))) {
+      await chrome.alarms.create(YT_HISTORY_SYNC_ALARM, { periodInMinutes: YT_HISTORY_SYNC_PERIOD_MIN });
+    }
+  }
+
+  /**
+   * Adds the alarm listener. Call it synchronously while the service worker script first
+   * runs: Chrome only wakes a stopped worker for listeners added then.
+   */
+  function register() {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name !== YT_HISTORY_SYNC_ALARM) return undefined;
+      return run().catch((error) => {
+        console.error('Diario Attività: impossibile leggere la cronologia di YouTube.', error);
+      });
+    });
+    return start();
+  }
+
+  return { register, run };
 }

@@ -392,6 +392,12 @@ function fakeBrowser(href) {
         sent.push({ ...message });
         return Promise.resolve();
       },
+      onMessage: {
+        listeners: [],
+        addListener(listener) {
+          this.listeners.push(listener);
+        },
+      },
     },
   };
   const globals = {
@@ -461,6 +467,24 @@ test('in the extension, the script follows the player and the navigation and sen
   assert.doesNotThrow(() => next.fire('pause'));
   assert.ok(browser.timers.every((t) => t.cleared));
   assert.equal(next.listenerCount('pause'), 0);
+});
+
+test('in the extension, the script answers the service worker\'s history message with the page\'s request (B3b mode 2)', async () => {
+  const browser = fakeBrowser('https://www.youtube.com/watch?v=test0000001');
+  const requests = [];
+  browser.globals.fetch = async (url, init) => {
+    requests.push({ url, init: { ...init } });
+    return { ok: true, status: 200, url, text: async () => '<html>cronologia</html>' };
+  };
+  loadContentScript(browser.globals);
+  const listeners = browser.chrome.runtime.onMessage.listeners;
+  assert.equal(listeners.length, 1);
+  assert.equal(listeners[0]({ type: 'something-else' }, {}, () => {}), false);
+  const answer = await new Promise((resolve) => {
+    assert.equal(listeners[0]({ type: 'yt-history-read' }, {}, resolve), true);
+  });
+  assert.deepEqual(requests, [{ url: 'https://www.youtube.com/feed/history', init: { credentials: 'include' } }]);
+  assert.deepEqual({ ...answer }, { ok: true, status: 200, url: 'https://www.youtube.com/feed/history', html: '<html>cronologia</html>' });
 });
 
 test('the fake YouTube page has the structure the content script reads', () => {

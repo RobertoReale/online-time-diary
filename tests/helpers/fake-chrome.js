@@ -41,6 +41,9 @@ export const WINDOW_ID_NONE = -1;
  * `state.session` and `state.local` the two storage areas' contents, `state.history` a list
  * of `{ url, title, visits }` (visits are chrome.history VisitItems) and
  * `state.historyCalls` the queries history.search and history.getVisits received.
+ * `state.tabMessages` is a Map from tab id to the function that answers tabs.sendMessage in
+ * that tab (`(message) => answer`, may be async or throw); a tab without one rejects as
+ * Chrome does when no content script listens. `state.sentMessages` lists `{ tabId, message }`.
  */
 export function createFakeChrome() {
   const state = {
@@ -54,9 +57,13 @@ export function createFakeChrome() {
     local: {},
     history: [],
     historyCalls: [],
+    tabMessages: new Map(),
+    sentMessages: [],
   };
 
   function matches(tab, query) {
+    // Only the patterns the extension uses: a URL prefix ending in "*".
+    if (query.url !== undefined && !String(tab.url ?? '').startsWith(query.url.replace(/\*$/, ''))) return false;
     if (query.active !== undefined && tab.active !== query.active) return false;
     if (query.windowId !== undefined && tab.windowId !== query.windowId) return false;
     if (query.audible !== undefined && Boolean(tab.audible) !== query.audible) return false;
@@ -68,6 +75,12 @@ export function createFakeChrome() {
     tabs: {
       async query(query) {
         return state.tabs.filter((tab) => matches(tab, query)).map((tab) => ({ ...tab }));
+      },
+      async sendMessage(tabId, message) {
+        state.sentMessages.push({ tabId, message });
+        const answer = state.tabMessages.get(tabId);
+        if (!answer) throw new Error('Could not establish connection. Receiving end does not exist.');
+        return answer(message);
       },
       onActivated: fakeEvent(),
       onUpdated: fakeEvent(),

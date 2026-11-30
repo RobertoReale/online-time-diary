@@ -1,4 +1,5 @@
-// YouTube content script (spec B2).
+// YouTube content script (spec B2), which also reads the history page for the service
+// worker when it asks (spec B3b, mode 2).
 //
 // The top of this file is its pure core: plain function declarations that touch neither
 // chrome.* nor the live page, so node --test can load the file with vm.runInNewContext
@@ -273,6 +274,29 @@ function reasonOfPlayerEvent(type) {
   return type === 'play' || type === 'pause' || type === 'ended' ? type : 'player';
 }
 
+/** The service worker's request for the history page (spec B3b, mode 2). */
+const HISTORY_READ_MESSAGE = 'yt-history-read';
+
+/**
+ * Answers the service worker's HISTORY_READ_MESSAGE (spec B3b, mode 2): requests the
+ * history page from this page's origin, with its cookies, and sends back
+ * `{ ok, status, url, html }` (`html` empty unless ok), or `{ ok: false, status: null,
+ * error }` when the request fails. Returns true for that message, which keeps the channel
+ * open for the asynchronous answer, and false for any other. `request` defaults to the
+ * page's own request function; node --test passes a fake.
+ */
+function answerHistoryRequest(message, sendResponse, request = globalThis.fetch) {
+  if (message?.type !== HISTORY_READ_MESSAGE) return false;
+  Promise.resolve()
+    .then(() => request('https://www.youtube.com/feed/history', { credentials: 'include' }))
+    .then(async (response) => {
+      const html = response.ok ? await response.text() : '';
+      sendResponse({ ok: response.ok, status: response.status, url: response.url, html });
+    })
+    .catch((error) => sendResponse({ ok: false, status: null, error: String(error?.message ?? error) }));
+  return true;
+}
+
 /**
  * Wires the pure core to the live page (spec B2): YouTube's own navigation event plus a
  * check of `location.href` every second, the player's events, re-attached whenever the
@@ -338,6 +362,7 @@ function start() {
     window.removeEventListener('blur', onModeEvent);
   }
 
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => answerHistoryRequest(message, sendResponse));
   document.addEventListener('yt-navigate-finish', checkNavigation);
   document.addEventListener('visibilitychange', onModeEvent);
   window.addEventListener('focus', onModeEvent);
