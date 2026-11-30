@@ -1081,7 +1081,7 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M5.1 Explore engine
 - [x] M5.2 Esplora view and CSV/JSON export
 - [x] M6.1 Synced Chrome visits (B3a)
-- [ ] M6.2 History page parser (B3b), on a synthetic fixture
+- [x] M6.2 History page parser (B3b), on a synthetic fixture
 - [ ] M6.3 History sync (B3b) and deduplication
 - [ ] M6.4 Estimates in the dashboard and sync status
 - [ ] M6.5 DECISION GATE: validate the parser on the owner's real history page

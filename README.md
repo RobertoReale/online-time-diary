@@ -78,6 +78,7 @@ background/
   summary.js           pure daily summary (computeDaySummary) and the data-changed throttle
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
+  yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days)
 content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
@@ -117,6 +118,7 @@ tests/
   explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
   explore-model.test.js  unit tests for dashboard/explore-model.js
   history-sync.test.js  unit tests for background/history-sync.js: selection, estimates, ids, adapter
+  yt-history-parser.test.js  unit tests for the parser in background/yt-history-sync.js, on the synthetic page
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
     load-content-script.js  runs content/youtube.js in a vm context for node --test
@@ -142,7 +144,8 @@ tests/
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
     history-sync.spec.js   the 15-minute alarm exists; real Chromium reports isLocal, local visits give no session
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
-                       watch page with a generated 120 s silent video and a window.__fixture hook
+                       watch page with a generated 120 s silent video and a window.__fixture hook;
+                       feed-history-synthetic.html is a hand-built history page for the parser
 docs/spec-it.md        specification (Italian)
 PLAN.md                implementation plan and progress ledger
 MANUAL-CHECKS.md       manual checks for the owner (Italian)
@@ -274,6 +277,32 @@ to `false` (a read that finds no visit at all leaves it as it is).
 Assumption of the spec: the only synced devices are this PC and the phone, so another
 synced computer's visits would count as the phone's. `diarioDebug.historySync()` runs a
 read at once.
+
+## YouTube history page parser
+
+`background/yt-history-sync.js` holds the pure parser of `https://www.youtube.com/feed/history`
+(spec B3b, "Lettura della pagina"); nothing reads the page yet. `extractInitialData(html)`
+returns the object assigned by `var ytInitialData = {...};` (or `window["ytInitialData"]`),
+or null; the end of the JSON is found by matching brackets outside strings, so a title
+holding `};` does not cut it. `collectVideos(data, now)` walks that object in document
+order without relying on renderer names: a video is any object holding exactly one video
+id (`videoId` or `contentId`, 11 characters) and a title (`title`, `headline` or
+`primaryText`; the shallowest one), in its own fields or in objects nested in it without
+a list in between, so a section or a shelf (which hold lists) is never taken for a video and
+a menu's copy of the id inside a list is not counted again. This covers `videoRenderer`,
+`lockupViewModel`, `reelItemRenderer` and `shortsLockupViewModel`. Each video is
+`{ videoId, title, channel, durationSec, isShort, day }`: the channel comes from a byline
+(`ownerText`, `longBylineText`, `shortBylineText`) or the first part of a lockup's first
+metadata row, the duration from the first `M:SS` / `H:MM:SS` text outside the title, both
+null when absent; a video is a Short when it carries a `reel…` / `shorts…` key, a
+`/shorts/` URL or `WEB_PAGE_TYPE_SHORTS`. `day` is the day of the last section header met:
+any value under a key containing "header", read before the other keys of its object
+because the page puts a section's header after its videos. A header whose text is not a
+day, and the videos before the first header, give a null day: a day is never guessed.
+`headerToDay(text, now)` reads Italian and English: "Oggi"/"Today", "Ieri"/"Yesterday",
+a weekday name (the last such day before today, one to seven days back), "27 nov" /
+"Nov 27" (abbreviated or full month, optional year). A date without a year is never after
+today, so "27 dic" read on 3 January is December of the year before.
 
 ## Daily summary
 
