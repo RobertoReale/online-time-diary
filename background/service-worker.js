@@ -2,13 +2,24 @@
 // starts it again on the next event, so it keeps no important state only in memory
 // (PLAN.md invariant 4). It logs nothing when everything works.
 
-import { db, getMeta, setMeta, storeJournal, RULES_CHANGED_MESSAGE, onClassificationChange } from './db.js';
+import {
+  db,
+  deleteDays,
+  deleteEverything,
+  deleteSessionsBefore,
+  getMeta,
+  setMeta,
+  storeJournal,
+  RULES_CHANGED_MESSAGE,
+  onClassificationChange,
+} from './db.js';
 import { createTracker } from './tracker.js';
 import { createHistorySync } from './history-sync.js';
 import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
 import { createJournalScheduler } from './journal-schedule.js';
+import { RETENTION_META_KEY, createRetention } from './retention.js';
 import {
   RECLASSIFY_BATCH_SIZE,
   RECLASSIFY_META_KEY,
@@ -19,6 +30,7 @@ import {
 } from './classifier.js';
 import { DEFAULT_RULES } from '../shared/categories.js';
 import { PRIVACY_SETTINGS_KEY, applyPrivacy, normalizePrivacySettings } from '../shared/privacy.js';
+import { localDay } from '../shared/utils.js';
 
 // Open the database at start-up, so that a broken schema shows up at once among the
 // extension's errors instead of at the first write.
@@ -288,6 +300,40 @@ journalScheduler.register().catch((error) => {
   console.error('Diario Attività: impossibile programmare il diario giornaliero.', error);
 });
 
+// Retention (spec B7, "Conservazione"): once a day the sessions older than the setting
+// allows are deleted; their summaries and journals stay, so the past keeps its totals.
+const retention = createRetention({
+  chrome,
+  store: {
+    getMonths: () => getMeta(RETENTION_META_KEY),
+    removeSessionsBefore: deleteSessionsBefore,
+  },
+});
+retention.register().catch((error) => {
+  console.error('Diario Attività: impossibile programmare la conservazione dei dati.', error);
+});
+
+/**
+ * Deletion from "Impostazioni" (spec B7, "Cancellazione"): `{ from, to }` deletes the days
+ * from `from` to `to` (`YYYY-MM-DD`, both included) and computes their summaries again;
+ * `{ all: true }` deletes every recorded datum. Resolves to `{ sessions, days }`: how many
+ * sessions were deleted and the days whose summary changed (none when everything goes).
+ */
+async function deleteData(request) {
+  await reclassifier.settled();
+  if (request?.all === true) {
+    const sessions = await deleteEverything();
+    await announce([localDay(Date.now())]);
+    return { sessions, days: [] };
+  }
+  const { from, to } = request ?? {};
+  const isDay = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!isDay(from) || !isDay(to) || from > to) throw new Error(`invalid range: ${from}..${to}`);
+  const result = await deleteDays(from, to, computeDaySummary);
+  await announce(result.days);
+  return result;
+}
+
 // Hooks for the debug page and the end-to-end tests, which call them through
 // serviceWorker.evaluate() (PLAN.md, "Project conventions"). They never send anything
 // anywhere.
@@ -368,6 +414,14 @@ self.diarioDebug = {
     return db.journals.toArray();
   },
 
+  /**
+   * Applies the retention setting now, as the daily alarm does (spec B7). Resolves to
+   * `{ months, cutoff, removed }`.
+   */
+  applyRetention() {
+    return retention.run();
+  },
+
   /** Empties every table of the database. */
   async clearAll() {
     await db.transaction('rw', db.tables, () => Promise.all(db.tables.map((table) => table.clear())));
@@ -375,11 +429,24 @@ self.diarioDebug = {
   },
 };
 
-// Messages from extension pages (debug page's "Salva ora" and popup's pause buttons):
+// Messages from extension pages (debug page's "Salva ora", the pause buttons of the popup
+// and of "Impostazioni", the deletion and retention of "Impostazioni"):
 // extension pages cannot reach self.diarioDebug or tracker directly, so they ask through
 // runtime messaging, which stays inside the extension.
 const DEBUG_FLUSH_MESSAGE = 'debug-flush';
 const PAUSE_CHANGED_MESSAGE = 'pause-changed';
+const DELETE_DATA_MESSAGE = 'delete-data';
+const RETENTION_CHANGED_MESSAGE = 'retention-changed';
+
+/** Answers `sendResponse` with `{ ok: true, ...result }` or `{ ok: false, error }`. */
+function answer(promise, sendResponse) {
+  promise.then(
+    (result) => sendResponse({ ok: true, ...result }),
+    (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
+  );
+  // Keeps the channel open for the asynchronous answer.
+  return true;
+}
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === DEBUG_FLUSH_MESSAGE) {
@@ -396,6 +463,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       (error) => sendResponse({ ok: false, error: String(error?.message ?? error) }),
     );
     return true;
+  }
+  if (message?.type === DELETE_DATA_MESSAGE) {
+    return answer(deleteData(message), sendResponse);
+  }
+  if (message?.type === RETENTION_CHANGED_MESSAGE) {
+    return answer(retention.run(), sendResponse);
   }
   if (message?.type === RULES_CHANGED_MESSAGE) {
     reclassifier.schedule().then(

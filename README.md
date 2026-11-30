@@ -55,7 +55,8 @@ The tests never reach the internet: the `context` fixture aborts every request t
 one of the extension's own files, and `routeFixtures` aborts every URL not in its map.
 Tests drive the service worker through `serviceWorker.evaluate(...)` and the debug hooks
 in `self.diarioDebug` (`allSessions()`, `allYtSeen()`, `seed(sessions)`, `summary(day)`,
-`clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`, `ytHistorySync()`).
+`clearAll()`, `flush()`, `setIdleOverride(state)`, `historySync()`, `ytHistorySync()`,
+`applyRetention()`).
 
 Chromium takes the idle state of `chrome.idle` from the operating system: on a PC nobody
 has touched for a minute it is `idle` (or `locked`), and the tab tracker then records
@@ -79,6 +80,7 @@ background/
   journal.js           pure daily journal (buildJournal): one day as Markdown for an LLM; when a
                        journal is complete, the days to catch up, the text copied for an LLM
   journal-schedule.js  journal schedule (B6): the 00:05 alarm and the start-up catch-up (adapter)
+  retention.js         retention (B7): pure cutoff day for N months; the daily alarm (adapter)
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
   yt-history-sync.js   YouTube-account history (B3b): pure parser of the history page (videos and their days),
@@ -88,11 +90,13 @@ content/
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
                        dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
-                       "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni" and "Privacy")
+                       "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni", "Privacy",
+                       "Pausa", "Conservazione", "Cancellazione dei dati" and the confirmation dialog)
   today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
   estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
   settings-model.js    pure: the "Sincronizzazioni" section (last reads, flags and warnings in Italian)
-                       and the "Privacy" form (values from the stored settings and back)
+                       and the "Privacy" form (values from the stored settings and back); pause
+                       lengths, retention choices and texts, deletion requests and their questions
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
@@ -137,6 +141,7 @@ tests/
   journal.test.js      unit tests for background/journal.js: a fixed day against fixtures/journal-expected.md;
                        scheduling helpers, LLM text, single session lines
   journal-schedule.test.js  unit tests for background/journal-schedule.js, on a fake chrome.*
+  retention.test.js    unit tests for background/retention.js: cutoff days, the run, the daily alarm
   journal-model.test.js  unit tests for dashboard/journal-model.js
   helpers/
     fake-chrome.js     in-memory stand-in for the chrome.* APIs the tracker and the history sync use
@@ -169,6 +174,8 @@ tests/
                            exactly their time out; "Impostazioni" → "Sincronizzazioni"
     privacy.spec.js        a blacklisted site-b.test leaves no trace in any table after visiting A, B, C;
                            a "solo dominio" site is stored without path and title; the "Privacy" form
+    data-deletion.spec.js  deleting one day leaves the other days intact; a range; "Cancella tutto";
+                           retention of 1 month removes older sessions and keeps their summaries; "Pausa"
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -236,10 +243,33 @@ else, so no session, `ytSeen` row or summary is ever derived from a filtered ses
 The settings are `{ blacklist, domainOnly, trackFile, minSessionSec }` in
 `chrome.storage.local` under `privacySettings`, not in the database: a blacklisted domain
 must not appear in any table, `meta` included. The lists apply from when they are saved;
-what is already stored does not change (deletion is task M8.2). Entries are stored as bare
+what is already stored does not change (see "Pause, retention and deletion"). Entries are stored as bare
 host names: whatever the owner types (`https://www.Banca.it/conto`) is reduced to
 `banca.it`, and an entry that is not a domain is refused with a message. The phone syncs
 report as written only the sessions the filter kept.
+
+## Pause, retention and deletion
+
+Spec B7, from "Impostazioni":
+
+- **Pausa:** a length (30 minuti, 1 ora, 2 ore, 4 ore, "Fino a domani" or "Finché non la
+  riprendo") sets the same `meta.paused` (`{ until }`, `until: null` for no end) as the
+  popup's buttons; "Riprendi" deletes it. Both then send `pause-changed`, so the service
+  worker shows or hides the "II" badge and closes or opens the current activity at once.
+- **Conservazione:** `meta.retentionMonths` is 1, 3, 6, 12 or 24, or absent for "Sempre"
+  (the default). `background/retention.js` computes the first day kept: the same date N
+  months earlier (the month's last day when that month is shorter). The sessions of the
+  days before it are deleted by the `retention-daily` alarm (every 24 hours) and at once
+  when the setting is saved (`retention-changed` message). Summaries and journals are never
+  touched by it, so past days keep their totals in the dashboard.
+- **Cancellazione:** a day, a range (both ends included, given in either order) or
+  everything, through the `delete-data` message to the service worker (`background/db.js`:
+  `deleteDays`, `deleteEverything`). A day or a range loses its sessions and its journals,
+  and its summaries are computed again from what is left (an empty summary). Its `ytSeen`
+  rows are kept: they hold only a video id and a day, and without them the next read of the
+  YouTube history would record the deleted videos again. "Cancella tutto" empties
+  `sessions`, `summaries`, `journals`, `ytSeen` and `ytMeta`; the rules, the manual
+  corrections and `meta` (pause, retention, categories, the state of the phone syncs) stay.
 
 ## YouTube content script
 
@@ -497,7 +527,8 @@ view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#dia
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
 "Oggi", "Settimana / Mese", "Esplora", "Categorie" and "Diario" are built, and
-"Impostazioni" has its "Sincronizzazioni" and "Privacy" sections.
+"Impostazioni" has its "Sincronizzazioni", "Privacy", "Pausa", "Conservazione" and
+"Cancellazione dei dati" sections.
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
 transaction. A day stored before the summaries existed gets its summary computed with
@@ -559,7 +590,7 @@ keep them apart (pure `dashboard/estimates-model.js`, spec B3b):
   adds. "Settimana / Mese" now reads the sessions of every elapsed day of the two periods
   it compares, to tell the estimates apart.
 
-"Impostazioni" (pure `dashboard/settings-model.js`) has, for now, the "Sincronizzazioni"
+"Impostazioni" (pure `dashboard/settings-model.js`) starts with the "Sincronizzazioni"
 section. For each source of phone data, the synced Chrome visits (`meta.lastHistorySync`)
 and the YouTube history (`meta.ytHistoryLastRead`, `meta.lastYtHistoryVideoAt`), it shows
 when it was last read and, in plain Italian, the outcome of the last YouTube read (how it
@@ -574,6 +605,12 @@ The "Privacy" section is a form: the blacklist and the "solo dominio" list (one 
 line), the `file://` box and the minimum session length in seconds (0 to 600, default 3).
 "Salva" stores them in `chrome.storage.local` (see "Privacy filter"); the form is filled
 when the view opens, not by the automatic refreshes, so what is being typed stays.
+
+Three more sections follow (spec B7; see "Pause, retention and deletion"): "Pausa" (a
+duration, "Metti in pausa", "Riprendi" and the current state), "Conservazione" (how long
+raw sessions are kept) and "Cancellazione dei dati" (a day, a range, everything). Every
+deletion, a retention that removes sessions included, first asks in a confirmation dialog
+(`<dialog>`); "Annulla" or Esc changes nothing.
 
 "Categorie" (pure `dashboard/categories-model.js`) lists unclassified domains and YouTube
 channels sorted by total time ("Da classificare"): clicking any category saves an override

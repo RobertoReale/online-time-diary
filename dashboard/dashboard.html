@@ -580,7 +580,73 @@
           </div>
         </form>
       </section>
+
+      <section class="card" aria-labelledby="pause-title">
+        <h3 id="pause-title">Pausa</h3>
+        <p class="muted section-hint">In pausa non viene registrato nulla e l'icona mostra "II".</p>
+        <p class="pause-state" id="pause-state" role="status"></p>
+        <form class="data-row" id="pause-form">
+          <label class="field">
+            <span>Durata</span>
+            <select id="pause-duration"></select>
+          </label>
+          <button type="submit" class="btn btn-primary" id="pause-start">Metti in pausa</button>
+          <button type="button" class="btn" id="pause-resume-settings">Riprendi</button>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="retention-title">
+        <h3 id="retention-title">Conservazione</h3>
+        <p class="muted section-hint">Per quanto tempo tenere le sessioni registrate. I riepiloghi giornalieri e i diari restano sempre.</p>
+        <form class="data-row" id="retention-form">
+          <label class="field">
+            <span>Conserva le sessioni</span>
+            <select id="retention-months"></select>
+          </label>
+          <button type="submit" class="btn btn-primary" id="retention-save">Salva</button>
+        </form>
+        <p class="muted retention-text" id="retention-text"></p>
+        <p class="muted" id="retention-status" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="delete-title">
+        <h3 id="delete-title">Cancellazione dei dati</h3>
+        <p class="muted section-hint">Ogni cancellazione chiede conferma e non si può annullare.</p>
+        <form class="data-row" id="delete-day-form" novalidate>
+          <label class="field">
+            <span>Un giorno</span>
+            <input type="date" id="delete-day">
+          </label>
+          <button type="submit" class="btn btn-danger" id="delete-day-btn">Cancella il giorno</button>
+        </form>
+        <form class="data-row" id="delete-range-form" novalidate>
+          <label class="field">
+            <span>Dal</span>
+            <input type="date" id="delete-from">
+          </label>
+          <label class="field">
+            <span>Al</span>
+            <input type="date" id="delete-to">
+          </label>
+          <button type="submit" class="btn btn-danger" id="delete-range-btn">Cancella l'intervallo</button>
+        </form>
+        <div class="data-row">
+          <button type="button" class="btn btn-danger" id="delete-all-btn">Cancella tutto</button>
+        </div>
+        <p class="muted" id="delete-status" role="status"></p>
+      </section>
     </section>
   </main>
+
+  <dialog class="confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-dialog-title">
+    <form method="dialog">
+      <h3 id="confirm-dialog-title">Conferma</h3>
+      <p id="confirm-dialog-text"></p>
+      <div class="confirm-dialog-actions">
+        <button type="submit" class="btn" value="cancel" id="confirm-dialog-no" autofocus>Annulla</button>
+        <button type="submit" class="btn btn-danger" value="confirm" id="confirm-dialog-yes">Conferma</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
