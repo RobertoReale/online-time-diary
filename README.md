@@ -1,4 +1,4 @@
-# Activity Diary
+# Online Time Diary
 
 A Chrome extension (Manifest V3) that records, **locally**, how time online is spent on
 the PC and the phone, with YouTube in detail. It shows the data in a dashboard and writes a
