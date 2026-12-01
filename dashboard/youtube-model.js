@@ -2,14 +2,18 @@
 // day's sessions. Pure: no chrome.*, indexedDB or document, so node --test can check it
 // (PLAN.md section 1, "Pure logic is separate from chrome.*"); dashboard.js draws it.
 
-import { TOP_SHOWN, daySessions, dayBounds, formatClock } from './today-model.js';
+import { TOP_SHOWN, daySessions, dayBounds, formatClock, deviceOf, deviceLabel } from './today-model.js';
 
 const BACKGROUND_MODE = 'background_audio';
 
-/** The columns of the per-device numbers: the two devices, then the whole day. */
+/**
+ * The columns of the per-device numbers: the devices, then the whole day. The column of an
+ * unknown device (`optional`) is shown only on a day that has a video of one.
+ */
 export const YOUTUBE_COLUMNS = Object.freeze([
   { key: 'pc', label: 'PC' },
   { key: 'phone', label: 'Telefono' },
+  { key: 'unknown', label: 'Sconosciuto', optional: true },
   { key: 'total', label: 'Totale' },
 ]);
 
@@ -39,7 +43,8 @@ function finishCounts(counts) {
 
 /**
  * Minutes watched, number of videos and of Shorts, and minutes in the background of `day`,
- * for the PC, for the phone and for the whole day: `{ pc, phone, total }`, each
+ * for the PC, for the phone, for an unknown device (any other `device`, see deviceOf) and
+ * for the whole day: `{ pc, phone, unknown, total }`, each
  * `{ watchedSec, watchedMinutes, videos, shorts, backgroundSec, backgroundMinutes }`.
  * They are measured like the daily summary's `youtube` block (computeDaySummary): watched
  * time is the playback time of each video session, background time the full length of the
@@ -47,17 +52,21 @@ function finishCounts(counts) {
  * a video seen on both devices counts once in `total` and once on each device.
  */
 export function youtubeByDevice(day, sessions) {
-  const counts = { pc: emptyCounts(), phone: emptyCounts(), total: emptyCounts() };
+  const counts = { pc: emptyCounts(), phone: emptyCounts(), unknown: emptyCounts(), total: emptyCounts() };
   for (const s of videoSessions(day, sessions)) {
-    const targets = [counts.total];
-    if (s.device === 'pc' || s.device === 'phone') targets.push(counts[s.device]);
+    const targets = [counts.total, counts[deviceOf(s)]];
     for (const target of targets) {
       target.watchedSec += watchedOf(s.yt);
       if (s.mode === BACKGROUND_MODE) target.backgroundSec += (s.end - s.start) / 1000;
       (s.yt.isShort ? target.shorts : target.videos).add(s.yt.videoId);
     }
   }
-  return { pc: finishCounts(counts.pc), phone: finishCounts(counts.phone), total: finishCounts(counts.total) };
+  return {
+    pc: finishCounts(counts.pc),
+    phone: finishCounts(counts.phone),
+    unknown: finishCounts(counts.unknown),
+    total: finishCounts(counts.total),
+  };
 }
 
 /**
@@ -151,7 +160,7 @@ export function youtubeSearches(day, sessions) {
       id: s.id,
       time: formatClock(s.start),
       query: s.search.query,
-      device: s.device === 'phone' ? 'Telefono' : s.device === 'pc' ? 'PC' : 'Sconosciuto',
+      device: deviceLabel(deviceOf(s)),
     });
   }
   return searches;

@@ -71,15 +71,28 @@ function isActivityRecord(record) {
  * otherwise (not JSON, an empty array, any other shape).
  */
 export function detectTakeoutFile(text) {
-  if (typeof text !== 'string') return 'unknown';
+  return readText(text).kind;
+}
+
+/**
+ * `{ kind, json }` of a file's text: 'html', 'unknown' when it is not JSON, else the kind
+ * of the parsed JSON (kindOfJson) with the JSON itself, so it is parsed only once.
+ */
+function readText(text) {
+  if (typeof text !== 'string') return { kind: 'unknown', json: null };
   const trimmed = text.replace(/^﻿/, '').trimStart();
-  if (trimmed.startsWith('<')) return 'html';
+  if (trimmed.startsWith('<')) return { kind: 'html', json: null };
   let json;
   try {
     json = JSON.parse(trimmed);
   } catch {
-    return 'unknown';
+    return { kind: 'unknown', json: null };
   }
+  return { kind: kindOfJson(json), json };
+}
+
+/** The kind of a parsed Takeout file (see detectTakeoutFile). */
+function kindOfJson(json) {
   if (isObject(json) && Array.isArray(json['Browser History'])) return 'chrome-history';
   if (!Array.isArray(json) || json.length === 0) return 'unknown';
   if (json.filter(isActivityRecord).length * 2 <= json.length) return 'unknown';
@@ -211,4 +224,23 @@ export function parseChromeHistory(json) {
     });
   }
   return events;
+}
+
+/** The parser of each kind of file that holds events. */
+const PARSERS = Object.freeze({
+  'yt-watch': parseYtWatch,
+  'yt-search': parseYtSearch,
+  'google-search': parseGoogleSearch,
+  'chrome-history': parseChromeHistory,
+});
+
+/**
+ * A Takeout file's text read whole (PLAN.md task M9.4): `{ kind, events }`, `kind` as
+ * detectTakeoutFile gives it and `events` what the parser of that kind finds (none for
+ * 'html' and 'unknown'). The text is parsed as JSON once.
+ */
+export function readTakeoutFile(text) {
+  const { kind, json } = readText(text);
+  const parse = Object.hasOwn(PARSERS, kind) ? PARSERS[kind] : null;
+  return { kind, events: parse ? parse(json) : [] };
 }

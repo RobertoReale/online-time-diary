@@ -8,6 +8,7 @@ import {
   parseYtSearch,
   parseGoogleSearch,
   parseChromeHistory,
+  readTakeoutFile,
 } from '../shared/takeout.js';
 import { localDay } from '../shared/utils.js';
 
@@ -33,6 +34,34 @@ for (const [kind, names] of Object.entries(FIXTURES)) {
     });
   }
 }
+
+// --- readTakeoutFile -------------------------------------------------------------------
+
+const PARSER_OF = {
+  'yt-watch': (text) => parseYtWatch(JSON.parse(text)),
+  'yt-search': (text) => parseYtSearch(JSON.parse(text)),
+  'google-search': (text) => parseGoogleSearch(JSON.parse(text)),
+  'chrome-history': (text) => parseChromeHistory(JSON.parse(text)),
+};
+
+for (const [kind, names] of Object.entries(FIXTURES)) {
+  for (const name of names) {
+    test(`readTakeoutFile gives ${name} the kind and the events of its parser`, () => {
+      const text = fixtureText(name);
+      const read = readTakeoutFile(text);
+      assert.equal(read.kind, kind);
+      assert.ok(read.events.length > 0);
+      assert.deepEqual(read.events, PARSER_OF[kind](text));
+    });
+  }
+}
+
+test('readTakeoutFile: an HTML export, an unknown file and a non-string have no events', () => {
+  assert.deepEqual(readTakeoutFile('<!DOCTYPE html><html></html>'), { kind: 'html', events: [] });
+  assert.deepEqual(readTakeoutFile('{"a": 1}'), { kind: 'unknown', events: [] });
+  assert.deepEqual(readTakeoutFile('not json'), { kind: 'unknown', events: [] });
+  assert.deepEqual(readTakeoutFile(undefined), { kind: 'unknown', events: [] });
+});
 
 test('detectTakeoutFile reads the content, not the titles or the header', () => {
   // Titles and header claim "watched", the links are searches: the links decide.

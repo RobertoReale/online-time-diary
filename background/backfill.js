@@ -18,6 +18,9 @@ export const TRACKING_STARTED_META_KEY = 'trackingStartedAt';
 /** The `meta` key holding the backfill's progress: `{ state, done, total, oldest, newest }`. */
 export const BACKFILL_META_KEY = 'backfill';
 
+/** The message "Importa di nuovo" in "Impostazioni" sends to run the backfill again (PLAN.md task M9.4). */
+export const BACKFILL_RUN_MESSAGE = 'backfill-run';
+
 /** The sources of live recording: the oldest of their sessions is when recording began. */
 export const LIVE_SOURCES = Object.freeze(['tab', 'youtube', 'chrome_sync', 'yt_account']);
 

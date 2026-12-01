@@ -166,6 +166,26 @@ test('buildJournal: sessions of another device do not merge into a block', () =>
   );
 });
 
+test('buildJournal: a session of an unknown device says "dispositivo sconosciuto" (PLAN.md M9.4)', () => {
+  const sessions = [
+    session('u1', at(9, 0), at(9, 10), { domain: 'a.it' }),
+    session('u2', at(20, 0), at(20, 30), { domain: 'b.it', device: 'unknown', source: 'takeout', estimated: true }),
+    session('u3', at(21, 0), at(21, 0, 1), { device: 'unknown', source: 'takeout', search: { engine: 'google', query: 'teiere' } }),
+  ];
+  const journal = buildJournal(DAY, sessions);
+  const timeline = journal.split('## Timeline\n')[1].split('\n\n')[0];
+  assert.equal(
+    timeline,
+    '- 09:00–09:10 · PC · studio · a.it (10 min)\n- ~20:00–20:30 · dispositivo sconosciuto · studio · b.it (30 min, stimato)\n- 21:00 · dispositivo sconosciuto · studio · ricerca: "teiere"',
+  );
+  assert.match(journal, /Totale online: .* · PC 0 h 10 · dispositivo sconosciuto ~0 h 30 \(stimato\)/);
+  assert.match(journal, /"teiere" \(21:00, dispositivo sconosciuto\)/);
+  assert.equal(
+    sessionLine(sessions[1]),
+    '~20:00–20:30 · dispositivo sconosciuto · studio · b.it (30 min, stimato)',
+  );
+});
+
 test('buildJournal: a video known only to its day is marked and listed last', () => {
   const sessions = [
     session('e1', at(12, 0), at(12, 0, 30), {

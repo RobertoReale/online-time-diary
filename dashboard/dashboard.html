@@ -47,7 +47,7 @@
           <span class="stat-note muted" id="stat-estimated" hidden></span>
         </div>
         <div class="stat">
-          <span class="stat-label">PC / telefono</span>
+          <span class="stat-label" id="stat-devices-label">PC / telefono</span>
           <span class="stat-value" id="stat-devices">–</span>
         </div>
         <div class="stat">
@@ -68,6 +68,8 @@
           <div class="lane-track" data-lane="pc"></div>
           <span class="lane-label">Telefono</span>
           <div class="lane-track" data-lane="phone"></div>
+          <span class="lane-label" id="lane-label-unknown" hidden>Sconosciuto</span>
+          <div class="lane-track" data-lane="unknown" hidden></div>
           <span></span>
           <div class="hour-axis" id="hour-axis"></div>
         </div>
@@ -167,6 +169,9 @@
             <button type="button" id="period-current">Attuale</button>
             <button type="button" id="period-next" aria-label="Periodo successivo">Successivo ›</button>
           </div>
+          <select id="period-month" aria-label="Vai a un mese con dati">
+            <option value="">Vai al mese…</option>
+          </select>
         </div>
         <label class="estimates-toggle">
           <input type="checkbox" id="period-include-estimates" class="include-estimates" checked>
@@ -181,7 +186,7 @@
           <span class="stat-value" id="period-stat-total">–</span>
         </div>
         <div class="stat">
-          <span class="stat-label">PC / telefono</span>
+          <span class="stat-label" id="period-stat-devices-label">PC / telefono</span>
           <span class="stat-value" id="period-stat-devices">–</span>
         </div>
         <div class="stat">
@@ -555,6 +560,68 @@
         <p class="muted section-hint">I dati del telefono arrivano tramite il tuo account Google. La loro durata è stimata.</p>
         <div class="sync-sources" id="sync-sources"></div>
         <p class="sync-note" id="sync-note"></p>
+      </section>
+
+      <section class="card" id="past-data" aria-labelledby="past-data-title">
+        <h3 id="past-data-title">Importa dati passati</h3>
+        <p class="muted section-hint">Il passato dice cosa hai fatto e quando, non per quanto tempo: ogni durata importata è stimata. Importare di nuovo gli stessi dati non crea doppioni e non cambia quello che è già registrato.</p>
+        <div class="past-sources">
+          <article class="past-source" id="backfill-source" aria-labelledby="backfill-title">
+            <h4 id="backfill-title">Cronologia di Chrome di questo PC</h4>
+            <div id="backfill-state"></div>
+            <div class="data-row">
+              <button type="button" class="btn" id="backfill-run">Importa di nuovo</button>
+            </div>
+            <p class="muted" id="backfill-status" role="status"></p>
+          </article>
+
+          <article class="past-source" id="takeout-source" aria-labelledby="takeout-title">
+            <h4 id="takeout-title">Google Takeout</h4>
+            <p class="muted">Video guardati e ricerche su YouTube, ricerche Google e cronologia di Chrome di tutti i dispositivi, dal file che scarichi da Google. Ogni file viene letto qui, sul PC.</p>
+            <div class="data-row">
+              <label class="btn file-pick">Scegli la cartella Takeout<input type="file" id="takeout-folder" class="visually-hidden" webkitdirectory multiple></label>
+              <label class="btn file-pick">Scegli i file<input type="file" id="takeout-files" class="visually-hidden" multiple accept=".json,application/json"></label>
+            </div>
+          </article>
+        </div>
+
+        <p class="muted" id="takeout-read-status" role="status"></p>
+        <div class="table-wrap" id="takeout-table-wrap" hidden>
+          <table class="sessions takeout-table" id="takeout-table">
+            <thead>
+              <tr>
+                <th scope="col">File</th>
+                <th scope="col">Tipo</th>
+                <th scope="col">Elementi</th>
+                <th scope="col">Periodo</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="data-row takeout-actions" id="takeout-actions" hidden>
+          <button type="button" class="btn btn-primary" id="takeout-import">Importa</button>
+          <div class="takeout-progress" id="takeout-progress" hidden>
+            <progress id="takeout-progress-bar" max="1"></progress>
+            <span class="muted" id="takeout-progress-text"></span>
+          </div>
+        </div>
+        <div class="takeout-result" id="takeout-result" role="status"></div>
+
+        <details class="takeout-help" id="takeout-help">
+          <summary>Come scaricare i tuoi dati da Google Takeout</summary>
+          <ol>
+            <li>Apri <strong>takeout.google.com</strong> con l'account Google che usi su YouTube e sul telefono.</li>
+            <li>Premi <strong>"Deseleziona tutto"</strong>: così esporti solo quello che serve.</li>
+            <li>Seleziona <strong>"YouTube e YouTube Music"</strong>. Premi "Tutti i dati di YouTube inclusi" e lascia selezionata solo <strong>"cronologia"</strong>. Premi "Più formati" e per la cronologia scegli <strong>JSON</strong>.</li>
+            <li>Seleziona <strong>"Chrome"</strong>: contiene la cronologia di Chrome.</li>
+            <li>Seleziona <strong>"Le mie attività"</strong>, premi "Più formati" e scegli <strong>JSON</strong>.</li>
+            <li>Premi "Passaggio successivo" e poi <strong>"Crea esportazione"</strong>. Se vuoi, scegli l'esportazione programmata ogni 2 mesi: avrai sempre un file recente da importare.</li>
+            <li>Quando Google ti avvisa che l'esportazione è pronta, scarica il file zip ed estrailo (tasto destro sul file → "Estrai tutto").</li>
+            <li>Torna qui, premi <strong>"Scegli la cartella Takeout"</strong> e scegli la cartella estratta (oppure "Scegli i file" per scegliere solo alcuni file JSON). Controlla la tabella e premi <strong>"Importa"</strong>.</li>
+          </ol>
+          <p><strong>Eliminazione automatica di YouTube.</strong> Se è attiva, YouTube cancella i video più vecchi dalla cronologia e Takeout non li può più esportare. Per controllarla apri <strong>myactivity.google.com</strong>, scegli "Cronologia di YouTube" e guarda la voce "Eliminazione automatica": se c'è un periodo (per esempio "più vecchia di 36 mesi"), puoi disattivarla per conservare tutta la cronologia da ora in poi.</p>
+        </details>
       </section>
 
       <section class="card" aria-labelledby="privacy-title">

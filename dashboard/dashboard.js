@@ -14,7 +14,10 @@ import {
   formatDuration,
   formatClock,
   todayStats,
+  devicesSec,
+  devicesStatLabel,
   timelineBlocks,
+  timelineLanes,
   hourTicks,
   topVideos,
   sessionRows,
@@ -84,6 +87,7 @@ import {
   formatChange,
   comparisonLines,
   missingSummaryDays,
+  monthChoices,
 } from './period-model.js';
 import {
   CATEGORIES_META_KEY,
@@ -128,6 +132,20 @@ import {
   orderedRange,
   shiftDay,
 } from './journal-model.js';
+import {
+  backfillView,
+  eventParts,
+  fileRow,
+  importableEvents,
+  isReadableName,
+  isTooLarge,
+  takeoutProgressView,
+  takeoutResultView,
+  tooLargeRow,
+  unreadRow,
+} from './takeout-model.js';
+import { BACKFILL_META_KEY, BACKFILL_RUN_MESSAGE } from '../background/backfill.js';
+import { TAKEOUT_IMPORT_MESSAGE, TAKEOUT_PART_MESSAGE, TAKEOUT_PROGRESS_MESSAGE } from '../background/takeout-import.js';
 
 /** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
 const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
@@ -182,15 +200,22 @@ function showCurrentView() {
   }
 }
 
-function renderDevicesValue(node, pcSec, phoneSec) {
+/**
+ * The "PC / telefono" number of `node` from a summary's `byDevice`; the time of an unknown
+ * device (PLAN.md task M9.4) is a third value, named in the label `labelNode`, when there
+ * is any.
+ */
+function renderDevicesValue(node, labelNode, byDevice) {
+  const { pc, phone, unknown } = devicesSec(byDevice);
+  const values = unknown > 0 ? [pc, phone, unknown] : [pc, phone];
   // Each length on one piece, so a narrow card breaks the line only at the " / ".
   node.replaceChildren(
-    element('span', { className: 'nowrap', text: formatDuration(pcSec) }),
-    ' / ',
-    element('span', { className: 'nowrap', text: formatDuration(phoneSec) }),
+    ...values.flatMap((sec, i) => [...(i > 0 ? [' / '] : []), element('span', { className: 'nowrap', text: formatDuration(sec) })]),
   );
-  node.dataset.pcSec = String(pcSec);
-  node.dataset.phoneSec = String(phoneSec);
+  node.dataset.pcSec = String(pc);
+  node.dataset.phoneSec = String(phone);
+  node.dataset.unknownSec = String(unknown);
+  labelNode.textContent = devicesStatLabel(unknown);
 }
 
 function updatedStatusText() {
@@ -296,7 +321,7 @@ function renderStats(summary, estimatedSec) {
   estimated.textContent = estimatedSec > 0 ? `di cui stimati ${formatDuration(estimatedSec)}` : '';
   estimated.dataset.sec = String(estimatedSec);
   const devices = byId('stat-devices');
-  renderDevicesValue(devices, stats.devices.pcSec, stats.devices.phoneSec);
+  renderDevicesValue(devices, byId('stat-devices-label'), summary?.byDevice);
   const youtube = byId('stat-youtube');
   youtube.textContent = stats.youtube.text;
   youtube.dataset.minutes = String(stats.youtube.minutes);
@@ -308,6 +333,10 @@ function renderStats(summary, estimatedSec) {
 function renderTimeline(day, sessions, colorMap) {
   const ticks = hourTicks(day);
   const blocks = timelineBlocks(day, sessions, colorMap);
+  // The lane "Sconosciuto" only on a day with a session of an unknown device.
+  const showUnknown = timelineLanes(day, sessions).includes('unknown');
+  byId('lane-label-unknown').hidden = !showUnknown;
+  document.querySelector('.lane-track[data-lane="unknown"]').hidden = !showUnknown;
   for (const track of document.querySelectorAll('.lane-track')) {
     const lines = ticks.slice(1, -1).map((tick) => {
       const line = element('div', { className: 'tick' });
@@ -489,6 +518,21 @@ const YOUTUBE_ROWS = [
 
 function renderYoutubeNumbers(day, sessions) {
   const counts = youtubeByDevice(day, sessions);
+  // The column of an unknown device only on a day that has a video of one.
+  const { unknown } = counts;
+  const showUnknown = unknown.videos + unknown.shorts > 0 || unknown.watchedSec > 0 || unknown.backgroundSec > 0;
+  const columns = YOUTUBE_COLUMNS.filter((column) => !column.optional || showUnknown);
+  // Its heading is added and removed, not hidden, so the table has only the columns shown.
+  const headRow = byId('yt-numbers').tHead.rows[0];
+  const unknownHead = headRow.querySelector('th[data-device="unknown"]');
+  if (showUnknown && !unknownHead) {
+    const head = element('th', { text: YOUTUBE_COLUMNS.find((column) => column.key === 'unknown').label });
+    head.scope = 'col';
+    head.dataset.device = 'unknown';
+    headRow.insertBefore(head, headRow.lastElementChild);
+  } else if (!showUnknown && unknownHead) {
+    unknownHead.remove();
+  }
   byId('yt-numbers').tBodies[0].replaceChildren(
     ...YOUTUBE_ROWS.map((row) => {
       const tr = element('tr');
@@ -496,7 +540,7 @@ function renderYoutubeNumbers(day, sessions) {
       const head = element('th', { text: row.label });
       head.scope = 'row';
       tr.append(head);
-      for (const column of YOUTUBE_COLUMNS) {
+      for (const column of columns) {
         const cell = element('td', { className: column.key, text: row.text(counts[column.key]) });
         cell.dataset.device = column.key;
         cell.dataset.value = String(row.value(counts[column.key]));
@@ -746,6 +790,36 @@ function loadPeriod(period, previous, today) {
   });
 }
 
+/**
+ * The days that have data, for the month picker: those with a stored summary (kept when
+ * old sessions are deleted by the retention) and those with sessions.
+ */
+async function loadDataDays() {
+  const [summaryDays, sessionDays] = await Promise.all([
+    db.summaries.toCollection().primaryKeys(),
+    db.sessions.orderBy('day').uniqueKeys(),
+  ]);
+  return [...summaryDays, ...sessionDays];
+}
+
+/**
+ * The month picker (PLAN.md task M9.4): every past month with data, so the imported past
+ * is one choice away. It shows the month on view, or its prompt for a week.
+ */
+function renderMonthPicker(period, today, dataDays) {
+  const select = byId('period-month');
+  const shown = period.kind === 'month' ? period.first.slice(0, 7) : '';
+  const prompt = element('option', { text: 'Vai al mese…' });
+  prompt.value = '';
+  const options = monthChoices(dataDays, today).map(({ value, label }) => {
+    const option = element('option', { text: label });
+    option.value = value;
+    return option;
+  });
+  select.replaceChildren(prompt, ...options);
+  select.value = options.some((option) => option.value === shown) ? shown : '';
+}
+
 function renderPeriodControls(period, today) {
   byId('period-label').textContent = periodLabel(period);
   byId('period-kind-week').setAttribute('aria-pressed', String(period.kind === 'week'));
@@ -758,7 +832,7 @@ function renderPeriodStats(totals) {
   const total = byId('period-stat-total');
   total.textContent = formatDuration(totals.totalSec);
   total.dataset.sec = String(totals.totalSec);
-  renderDevicesValue(byId('period-stat-devices'), totals.byDevice.pc ?? 0, totals.byDevice.phone ?? 0);
+  renderDevicesValue(byId('period-stat-devices'), byId('period-stat-devices-label'), totals.byDevice);
   const ytMinutes = Math.round(totals.youtube.watchedSec / 60);
   const yt = byId('period-stat-youtube');
   yt.textContent = `${ytMinutes} min`;
@@ -990,7 +1064,8 @@ async function renderPeriod() {
   renderPeriodControls(period, today);
   const status = byId('period-status');
   try {
-    const loaded = await loadPeriod(period, previous, today);
+    const [loaded, dataDays] = await Promise.all([loadPeriod(period, previous, today), loadDataDays()]);
+    renderMonthPicker(period, today, dataDays);
     const { compared, colorMap } = loaded;
     const { full, exact } = daySummaries([...loaded.summaries.keys()], loaded.summaries, loaded.sessions);
     // With "includi stime" off, every number of the view comes from measured sessions only.
@@ -1041,6 +1116,11 @@ byId('period-prev').addEventListener('click', () => {
 byId('period-next').addEventListener('click', () => {
   const period = parsePeriod(currentQuery(), localDay(Date.now()));
   navigatePeriod(nextPeriod(period));
+});
+
+byId('period-month').addEventListener('change', (event) => {
+  const month = event.target.value;
+  if (month) navigatePeriod(parsePeriod(`mese=${month}`, localDay(Date.now())));
 });
 
 byId('period-current').addEventListener('click', () => {
@@ -1937,9 +2017,10 @@ function renderSyncSource(source) {
 async function renderSettings() {
   const status = byId('settings-status');
   try {
-    const [meta, paused] = await Promise.all([loadSyncMeta(), getMeta('paused')]);
+    const [meta, paused, backfillMeta] = await Promise.all([loadSyncMeta(), getMeta('paused'), getMeta(BACKFILL_META_KEY)]);
     byId('sync-sources').replaceChildren(...syncSources(meta, Date.now()).map(renderSyncSource));
     byId('sync-note').textContent = OTHER_COMPUTERS_NOTE;
+    renderBackfillState(backfillMeta);
     renderPauseState(paused);
     status.textContent = updatedStatusText();
   } catch (error) {
@@ -1948,6 +2029,153 @@ async function renderSettings() {
 }
 
 const refreshSettings = createRefresher('impostazioni', renderSettings);
+
+// "Importa dati passati" (spec A2, PLAN.md task M9.4): this PC's Chrome history read again
+// on demand (M9.1), and the Google Takeout files the owner chooses, read and recognised
+// here (M9.2) and imported by the service worker (M9.3). The files never leave the page
+// except as events sent to the service worker.
+
+let backfillRunning = false;
+
+function renderBackfillState(backfill) {
+  const view = backfillView(backfill);
+  const state = byId('backfill-state');
+  state.replaceChildren(...view.lines.map((line) => element('p', { text: line })));
+  state.dataset.state = backfill?.state ?? 'none';
+  state.dataset.total = String(Number.isFinite(backfill?.total) ? backfill.total : 0);
+  byId('backfill-run').disabled = backfillRunning || view.running;
+}
+
+byId('backfill-run').addEventListener('click', async () => {
+  const status = byId('backfill-status');
+  backfillRunning = true;
+  byId('backfill-run').disabled = true;
+  status.textContent = 'Lettura della cronologia di Chrome in corso…';
+  try {
+    const result = await askServiceWorker({ type: BACKFILL_RUN_MESSAGE });
+    status.textContent = result.added === 1 ? 'Fatto: 1 visita nuova.' : `Fatto: ${result.added ?? 0} visite nuove.`;
+  } catch (error) {
+    status.textContent = `Impossibile leggere la cronologia: ${error?.message ?? error}`;
+  } finally {
+    backfillRunning = false;
+    await refreshSettings();
+  }
+});
+
+/** The rows of the files chosen last, with their events (takeout-model.js). */
+let takeoutRows = [];
+let takeoutImporting = false;
+
+/** A file's row: refused for its size, listed without reading, or read and recognised. */
+async function takeoutFileRow(file) {
+  const name = file.webkitRelativePath || file.name;
+  if (isTooLarge(file.size)) return tooLargeRow(name, file.size);
+  if (!isReadableName(file.name)) return unreadRow(name);
+  return fileRow(name, await file.text());
+}
+
+function renderTakeoutTable(rows) {
+  byId('takeout-table').tBodies[0].replaceChildren(
+    ...rows.map((row) => {
+      const tr = element('tr');
+      tr.dataset.kind = row.kind;
+      tr.classList.toggle('unrecognised', !row.recognised);
+      const kind = element('td', { className: 'kind', text: row.kindLabel });
+      if (row.message) kind.append(element('span', { className: 'takeout-message', text: row.message }));
+      const records = element('td', { className: 'number', text: row.records === null ? '–' : String(row.records) });
+      records.dataset.records = String(row.records ?? '');
+      tr.append(element('td', { className: 'name', text: row.name }), kind, records, element('td', { className: 'range', text: row.range }));
+      return tr;
+    }),
+  );
+  byId('takeout-table-wrap').hidden = rows.length === 0;
+  byId('takeout-actions').hidden = rows.length === 0;
+  byId('takeout-import').disabled = takeoutImporting || importableEvents(rows).length === 0;
+}
+
+async function chooseTakeoutFiles(input) {
+  const files = [...input.files];
+  input.value = '';
+  if (files.length === 0 || takeoutImporting) return;
+  const status = byId('takeout-read-status');
+  byId('takeout-result').replaceChildren();
+  byId('takeout-progress').hidden = true;
+  status.textContent = files.length === 1 ? 'Lettura di 1 file…' : `Lettura di ${files.length} file…`;
+  const rows = [];
+  for (const file of files) {
+    try {
+      rows.push(await takeoutFileRow(file));
+    } catch (error) {
+      rows.push({ ...unreadRow(file.webkitRelativePath || file.name), message: `Impossibile leggere il file: ${error?.message ?? error}` });
+    }
+  }
+  takeoutRows = rows;
+  renderTakeoutTable(rows);
+  const count = importableEvents(rows).length;
+  const recognised = rows.filter((row) => row.recognised).length;
+  status.textContent =
+    count === 0
+      ? 'Nessun file riconosciuto con dati da importare.'
+      : `${recognised === 1 ? '1 file riconosciuto' : `${recognised} file riconosciuti`}, ${count} elementi da importare.`;
+}
+
+byId('takeout-files').addEventListener('change', (event) => chooseTakeoutFiles(event.target));
+byId('takeout-folder').addEventListener('change', (event) => chooseTakeoutFiles(event.target));
+
+function showTakeoutProgress(progress) {
+  const view = takeoutProgressView(progress);
+  const bar = byId('takeout-progress-bar');
+  bar.max = view.max;
+  // Without a value the bar shows that work is going on, with no measure.
+  if (view.value === null) bar.removeAttribute('value');
+  else bar.value = view.value;
+  byId('takeout-progress-text').textContent = view.text;
+  byId('takeout-progress').dataset.state = progress?.state ?? '';
+}
+
+function showTakeoutResult(result) {
+  const view = takeoutResultView(result);
+  const box = byId('takeout-result');
+  box.replaceChildren(...view.lines.map((line) => element('p', { text: line })));
+  box.dataset.added = String(view.added);
+  box.dataset.updated = String(view.updated);
+  box.dataset.skipped = String(view.skipped);
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === TAKEOUT_PROGRESS_MESSAGE && takeoutImporting) showTakeoutProgress(message);
+});
+
+byId('takeout-import').addEventListener('click', async () => {
+  const events = importableEvents(takeoutRows);
+  if (events.length === 0 || takeoutImporting) return;
+  takeoutImporting = true;
+  const button = byId('takeout-import');
+  button.disabled = true;
+  const box = byId('takeout-result');
+  box.replaceChildren();
+  for (const key of ['added', 'updated', 'skipped']) delete box.dataset[key];
+  byId('takeout-progress').hidden = false;
+  try {
+    // In parts: one message has a size limit that a whole watch history can pass.
+    const parts = eventParts(events);
+    const importId = crypto.randomUUID();
+    for (let i = 0; i < parts.length; i++) {
+      showTakeoutProgress({ state: 'sending', done: i, total: parts.length });
+      await askServiceWorker({ type: TAKEOUT_PART_MESSAGE, importId, events: parts[i] });
+    }
+    showTakeoutProgress({ state: 'planning' });
+    const result = await askServiceWorker({ type: TAKEOUT_IMPORT_MESSAGE, importId, count: events.length });
+    showTakeoutProgress({ state: 'done' });
+    showTakeoutResult(result);
+  } catch (error) {
+    byId('takeout-progress').hidden = true;
+    box.replaceChildren(element('p', { text: `Importazione non riuscita: ${error?.message ?? error}` }));
+  } finally {
+    takeoutImporting = false;
+    button.disabled = false;
+  }
+});
 
 // "Privacy" (spec B7): the blacklist, the "solo dominio" list, file:// and the minimum
 // session length. They live in chrome.storage.local, where the service worker reads them

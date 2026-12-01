@@ -15,8 +15,14 @@ import {
 } from './db.js';
 import { createTracker } from './tracker.js';
 import { createHistorySync } from './history-sync.js';
-import { BACKFILL_META_KEY, LIVE_SOURCES, TRACKING_STARTED_META_KEY, createBackfill } from './backfill.js';
-import { TAKEOUT_IMPORT_MESSAGE, TAKEOUT_PROGRESS_MESSAGE, createTakeoutImport } from './takeout-import.js';
+import { BACKFILL_META_KEY, BACKFILL_RUN_MESSAGE, LIVE_SOURCES, TRACKING_STARTED_META_KEY, createBackfill } from './backfill.js';
+import {
+  TAKEOUT_IMPORT_MESSAGE,
+  TAKEOUT_PART_MESSAGE,
+  TAKEOUT_PROGRESS_MESSAGE,
+  createTakeoutImport,
+  createTakeoutParts,
+} from './takeout-import.js';
 import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { computeDaySummary, createDataChangedNotifier } from './summary.js';
@@ -366,6 +372,14 @@ const takeoutImport = createTakeoutImport({
     },
   },
 });
+// The events of an import the dashboard sends in parts (PLAN.md task M9.4).
+const takeoutParts = createTakeoutParts();
+
+/** The events of a `takeout-import` message: given in it, or sent before in parts. */
+function takeoutEvents(message) {
+  return typeof message.importId === 'string' ? takeoutParts.take(message.importId, message.count) : message.events;
+}
+
 takeoutImport.resume().catch((error) => {
   console.error('Diario Attività: impossibile completare l\'importazione da Google Takeout.', error);
 });
@@ -639,8 +653,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === BACKUP_CHANGED_MESSAGE) {
     return answer(backupChanged(message), sendResponse);
   }
+  if (message?.type === TAKEOUT_PART_MESSAGE) {
+    return answer(Promise.resolve().then(() => ({ received: takeoutParts.add(message.importId, message.events) })), sendResponse);
+  }
   if (message?.type === TAKEOUT_IMPORT_MESSAGE) {
-    return answer(takeoutImport.run(message.events), sendResponse);
+    return answer(Promise.resolve().then(() => takeoutImport.run(takeoutEvents(message))), sendResponse);
+  }
+  if (message?.type === BACKFILL_RUN_MESSAGE) {
+    return answer(backfill.run(), sendResponse);
   }
   if (message?.type === RULES_CHANGED_MESSAGE) {
     reclassifier.schedule().then(

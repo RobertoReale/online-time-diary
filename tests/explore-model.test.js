@@ -304,6 +304,7 @@ test('describeFilters puts the active filters in words', () => {
     'giorno 2026-11-29 · testo "python" · dispositivo Telefono · tipo video · categoria studio · sito example.com · canale Canale · ore 22–2 · durata minima 2 min',
   );
   assert.equal(describeFilters({ ...defaultFilters(), from: '2026-11-01', to: '2026-11-29', minDurationSec: 30 }, now), 'dal 2026-11-01 al 2026-11-29 · durata minima 30 s');
+  assert.equal(describeFilters({ ...defaultFilters(), device: 'unknown' }, now), 'tutte le date · dispositivo Sconosciuto');
 });
 
 test('sessionsToLlmText: context, filters, totals, then every result by day in time order', () => {

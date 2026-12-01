@@ -14,6 +14,7 @@ import {
   TAKEOUT_WRITE_BATCH,
   VIDEO_MAX_MS,
   createTakeoutImport,
+  createTakeoutParts,
   existingLookup,
   planTakeoutImport,
   takeoutSessionId,
@@ -745,4 +746,27 @@ test('a failing write leaves meta.takeoutImport in the error state', async () =>
   const final = memory.metaRows.get(TAKEOUT_IMPORT_META_KEY);
   assert.equal(final.state, 'error');
   assert.equal(final.error, 'disk full');
+});
+
+test('createTakeoutParts: the parts of one import come back whole, in order, once (PLAN.md M9.4)', () => {
+  const parts = createTakeoutParts();
+  assert.equal(parts.add('imp-1', [{ n: 1 }, { n: 2 }]), 2);
+  assert.equal(parts.add('imp-1', [{ n: 3 }]), 3);
+  assert.deepEqual(parts.take('imp-1', 3), [{ n: 1 }, { n: 2 }, { n: 3 }]);
+  // Taken once: a second take finds nothing.
+  assert.throws(() => parts.take('imp-1', 3), /riprova/);
+});
+
+test('createTakeoutParts: a missing part or another import fails instead of importing less', () => {
+  const parts = createTakeoutParts();
+  parts.add('imp-1', [{ n: 1 }]);
+  assert.throws(() => parts.take('imp-1', 2), /1 eventi su 2/);
+  parts.add('imp-1', [{ n: 1 }]);
+  // A new import drops the parts of the one before.
+  parts.add('imp-2', [{ n: 9 }]);
+  assert.throws(() => parts.take('imp-1', 1), /0 eventi su 1/);
+  assert.throws(() => parts.add('', []), /import id/);
+  // An empty import is fine.
+  parts.add('imp-3', []);
+  assert.deepEqual(parts.take('imp-3', 0), []);
 });

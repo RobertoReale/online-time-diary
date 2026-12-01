@@ -228,6 +228,16 @@ test('text matches title, URL, domain, channel and search query, case-insensitiv
   assert.deepEqual(ids(filterSessions(list, { text: '   ' })), ids(list));
 });
 
+test('the device filter "sconosciuto" keeps the sessions of an unknown device (PLAN.md M9.4)', () => {
+  const list = [
+    session('pc', [2026, 10, 29, 9, 0], 60),
+    session('phone', [2026, 10, 29, 9, 0], 60, { device: 'phone' }),
+    session('takeout', [2026, 10, 29, 9, 0], 60, { device: 'unknown', source: 'takeout', estimated: true }),
+  ];
+  assert.deepEqual(ids(filterSessions(list, { device: 'unknown' })), ['takeout']);
+  assert.deepEqual(ids(filterSessions(list, { device: 'phone' })), ['phone']);
+});
+
 test('periods are local days counted back from now, the custom range is inclusive', () => {
   const now = new Date(2026, 10, 30, 0, 30).getTime();
   assert.deepEqual(resolveDateRange({ period: 'oggi' }, now), { from: '2026-11-30', to: '2026-11-30' });

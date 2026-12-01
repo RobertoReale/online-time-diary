@@ -450,7 +450,8 @@ table.yt-numbers td.total {
   gap: 0.25rem;
 }
 
-.period-controls button {
+.period-controls button,
+.period-controls select {
   font: inherit;
   font-size: 0.85rem;
   padding: 0.3rem 0.7rem;
@@ -1090,6 +1091,99 @@ table.explore-table a:hover {
 .retention-text {
   margin: 0 0 0.4rem;
   font-size: 0.85rem;
+}
+
+/* "Importa dati passati" (PLAN.md task M9.4) */
+
+.past-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.8rem;
+}
+
+.past-source {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+}
+
+.past-source h4 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.past-source p {
+  margin: 0.4rem 0 0;
+}
+
+.past-source .data-row {
+  margin-top: 0.6rem;
+}
+
+.file-pick {
+  position: relative;
+  display: inline-block;
+}
+
+.file-pick:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.takeout-table {
+  margin-top: 0.6rem;
+}
+
+.takeout-table td.name {
+  word-break: break-all;
+}
+
+.takeout-table .takeout-message {
+  display: block;
+  margin-top: 0.2rem;
+  color: #b35900;
+}
+
+.takeout-table tr.unrecognised td {
+  color: var(--muted);
+}
+
+.takeout-actions {
+  margin-top: 0.8rem;
+  align-items: center;
+}
+
+.takeout-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.takeout-progress progress {
+  width: 14rem;
+  max-width: 50vw;
+}
+
+.takeout-result p {
+  margin: 0.5rem 0 0;
+}
+
+.takeout-help {
+  margin-top: 1rem;
+}
+
+.takeout-help summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.takeout-help ol {
+  padding-left: 1.4rem;
+  line-height: 1.5;
+}
+
+.takeout-help li + li {
+  margin-top: 0.3rem;
 }
 
 .confirm-dialog {
