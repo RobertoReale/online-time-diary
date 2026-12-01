@@ -387,13 +387,33 @@ function noonOf(day) {
   return new Date(year, month - 1, date, 12, 0).getTime();
 }
 
-/** The session record of a video first seen on `video.day` by the read at `readAt`. */
-function videoToSession(video, readAt, today) {
+/** Local midnight at the start of `YYYY-MM-DD`, in ms. */
+function midnightOf(day) {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(year, month - 1, date).getTime();
+}
+
+/**
+ * The session record of a video first seen on `video.day` by the read at `readAt`. A video
+ * of today was watched before the read: it ends at `endAt` (the read, or the start of the
+ * newer video the same read placed before it) and lasts its estimate, never before midnight.
+ * A past day's starts at local noon: only the day is known.
+ */
+function videoToSession(video, readAt, today, endAt = readAt) {
   const { videoId, day } = video;
   const isToday = day === today;
-  // Today: the read is within about 20 minutes of the viewing. A past day: only the day is known.
-  const start = isToday ? Math.round(readAt) : noonOf(day);
-  const end = Math.min(start + estimatedDurationSec(video) * 1000, nextLocalMidnight(start));
+  const lengthMs = estimatedDurationSec(video) * 1000;
+  let start;
+  let end;
+  if (isToday) {
+    const midnight = midnightOf(day);
+    end = Math.max(Math.round(endAt), midnight);
+    start = Math.max(end - lengthMs, midnight);
+    if (end <= start) end = Math.min(start + lengthMs, Math.round(readAt));
+  } else {
+    start = noonOf(day);
+    end = Math.min(start + lengthMs, nextLocalMidnight(start));
+  }
   const url = video.isShort ? `https://www.youtube.com/shorts/${videoId}` : `https://www.youtube.com/watch?v=${videoId}`;
   return {
     id: `yt-${videoId}-${day}`,
@@ -433,20 +453,26 @@ function videoToSession(video, readAt, today) {
  * earlier in the same list, and when its day is unknown (`day: null`, collectVideos never
  * guesses one). Every other video becomes a session `device: 'phone'`,
  * `source: 'yt_account'`, `estimated: true`, with the deterministic id `yt-<videoId>-<day>`
- * (PLAN.md invariant 9). Today's videos start at `readAt` (`timePrecision: 'approx'`), a past
- * day's at its local noon (`'day'`); the duration is estimatedDurationSec, cut at midnight.
+ * (PLAN.md invariant 9). Today's videos (`timePrecision: 'approx'`) were watched before the
+ * read: in the page's order, newest first, the first ends at `readAt` and each next one ends
+ * where the previous began, so none runs past the read and they do not overlap; none starts
+ * before midnight. A past day's start at its local noon (`'day'`). The duration is
+ * estimatedDurationSec, cut at midnight.
  */
 export function decideNewSessions(videos, { pcVideoDays = [], ytSeen = [], readAt }) {
   const onPc = new Set(pcVideoDays);
   const seen = new Set(ytSeen);
   const today = localDay(readAt);
   const records = [];
+  let todayEnd = readAt;
   for (const video of videos) {
     if (!video?.videoId || typeof video.day !== 'string') continue;
     const key = videoDayKey(video.videoId, video.day);
     if (onPc.has(key) || seen.has(key)) continue;
     seen.add(key);
-    records.push(videoToSession(video, readAt, today));
+    const record = videoToSession(video, readAt, today, todayEnd);
+    if (video.day === today) todayEnd = record.start;
+    records.push(record);
   }
   return records;
 }

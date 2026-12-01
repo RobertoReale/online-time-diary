@@ -218,6 +218,7 @@ tests/
     categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours,
                            the channels to review; estimated videos count as watched in "Oggi"
     summary-upgrade.spec.js  a summary stored by version 1 is recomputed at the next start
+    layout.spec.js         long titles stay inside their cards in "Oggi" and "Categorie"
     explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
     journal.spec.js        the 00:05 alarm; the start-up catch-up builds two seeded past days; "Diario"
@@ -664,10 +665,13 @@ the PC has a session of it on the same day (`pcVideoDays`, `videoId|day` keys of
 with `device: 'pc'`), when its `videoId|day` is in `ytSeen`, when it appeared earlier in
 the same list, and when its day is unknown (`day: null`). Every other video becomes a
 session `id: 'yt-<videoId>-<day>'`, `device: 'phone'`, `source: 'yt_account'`,
-`estimated: true`: a video of today starts at the read time (`timePrecision: 'approx'`),
-one of a past day at local noon (`'day'`). The estimated duration is the video's, capped at
-20 minutes; a Short counts 30 seconds; a video whose duration the page does not give (a
-live stream) counts the cap. An estimate that would cross midnight ends there. The records
+`estimated: true`: a video of today was watched before the read (`timePrecision:
+'approx'`), so, in the page's order (newest first), the first ends at the read time and
+each next one ends where the previous began, never before midnight: none runs past the read
+and they do not overlap. One of a past day starts at local noon (`'day'`). The estimated
+duration is the video's, capped at 20 minutes; a Short counts 30 seconds; a video whose
+duration the page does not give (a live stream) counts the cap. A past day's estimate that
+would cross midnight ends there. The records
 go through the tracker's write path, whose `ytSeen` rows make the next read skip them.
 
 Each read stores in `meta`: `ytHistoryLastRead` (`{ at, mode: 'worker' | 'tab' | null,

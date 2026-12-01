@@ -105,12 +105,29 @@ test('decideNewSessions: a video whose day is unknown is skipped', () => {
   assert.deepEqual(records.map((record) => record.yt.videoId), ['withDay0001']);
 });
 
-test('decideNewSessions: a video of today starts at the read time with approx precision', () => {
+test('decideNewSessions: a video of today ends at the read time with approx precision', () => {
   const [record] = decideNewSessions([video('todayVideo1', '2026-11-30', { durationSec: 300 })], { readAt: at(15, 7) });
-  assert.equal(record.start, at(15, 7));
+  assert.equal(record.start, at(15, 2));
+  assert.equal(record.end, at(15, 7));
   assert.equal(record.timePrecision, 'approx');
   assert.equal(record.day, '2026-11-30');
-  assert.equal(record.end, at(15, 12));
+});
+
+test('decideNewSessions: the videos of today one read finds are placed one before the other, newest last', () => {
+  const records = decideNewSessions(
+    [
+      video('newestVid01', '2026-11-30', { durationSec: 600 }),
+      video('pastDayVid1', '2026-11-29', { durationSec: 300 }),
+      video('olderVid001', '2026-11-30', { durationSec: 3600 }),
+      video('oldestVid01', '2026-11-30', { isShort: true }),
+    ],
+    { readAt: at(15, 30) },
+  );
+  const span = (id) => [sessionOf(records, id).start, sessionOf(records, id).end];
+  assert.deepEqual(span('newestVid01'), [at(15, 20), at(15, 30)]);
+  assert.deepEqual(span('olderVid001'), [at(15, 0), at(15, 20)]);
+  assert.deepEqual(span('oldestVid01'), [at(15, 0) - 30_000, at(15, 0)]);
+  assert.equal(sessionOf(records, 'pastDayVid1').start, new Date(2026, 10, 29, 12, 0).getTime());
 });
 
 test('decideNewSessions: a video of a past day starts at noon of that day with day precision', () => {
@@ -166,10 +183,11 @@ test('estimatedDurationSec: a video whose duration is unknown counts as the cap'
   assert.equal(estimatedDurationSec(video('zeroVideo01', '2026-11-30', { durationSec: 0 })), MAX_VIDEO_ESTIMATE_SEC);
 });
 
-test('decideNewSessions: an estimate that would cross midnight ends there', () => {
-  const [record] = decideNewSessions([video('lateVideo01', '2026-11-30', { durationSec: 600 })], { readAt: at(23, 55) });
-  assert.equal(record.start, at(23, 55));
-  assert.equal(record.end, new Date(2026, 11, 1, 0, 0).getTime());
+test('decideNewSessions: an estimate of today never starts before midnight', () => {
+  const readAt = new Date(2026, 11, 1, 0, 5).getTime();
+  const [record] = decideNewSessions([video('earlyVideo1', '2026-12-01', { durationSec: 600 })], { readAt });
+  assert.equal(record.start, new Date(2026, 11, 1, 0, 0).getTime());
+  assert.equal(record.end, readAt);
   assert.equal(record.durationSec, 300);
 });
 
