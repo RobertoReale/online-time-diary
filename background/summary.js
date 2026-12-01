@@ -15,31 +15,66 @@ export const DATA_CHANGED_INTERVAL_MS = 5000;
 export const DATA_CHANGED_KEY = 'dataChangedSentAt';
 
 /**
- * The version of the way summaries are computed. Version 2 counts the estimated length of
- * a video nobody measured (see videoWatchedSec); the service worker recomputes the stored
- * summaries of older versions once (`meta.summaryVersion`).
+ * The version of the way summaries are computed. Version 2 counted the estimated length of
+ * a video nobody measured; version 3 counts only the part of it no other session of the
+ * same device covers (see videoWatch). The service worker recomputes the stored summaries
+ * of older versions once (`meta.summaryVersion`).
  */
-export const SUMMARY_VERSION = 2;
+export const SUMMARY_VERSION = 3;
 
 /** Key, in `meta`, of the version of the stored summaries. */
 export const SUMMARY_VERSION_KEY = 'summaryVersion';
 
 const BACKGROUND_MODE = 'background_audio';
 
+/** The sessions a summary counts: of `day` when given, with a start before their end. */
+function countable(sessions, day) {
+  return (sessions ?? []).filter(
+    (s) => (day === undefined || s?.day === day) && Number.isFinite(s?.start) && Number.isFinite(s?.end) && s.end > s.start,
+  );
+}
+
 /**
- * Seconds of a video session counted as watched: the playback the PC measured
- * (`yt.watchedSec`), or, for an estimated session that has no measure (the phone's videos,
- * the past imported from Takeout or the Chrome history), its estimated length. A measured
- * session without playback counts 0. With "includi stime" off the views leave estimated
- * sessions out, so they count only what was measured.
+ * The time counted as watched for every video session among `sessions` (one day's):
+ * a Map from the session to `{ sec, pieces }`.
+ * - A video the PC measured counts its playback, `yt.watchedSec` (`pieces` null).
+ * - An estimated video nobody measured (the phone's, the past from Takeout or the Chrome
+ *   history) counts the moments of its span that are its own: where sessions of the same
+ *   device overlap, each moment belongs to one of them (the one in front, then the later
+ *   one, as in the totals). `pieces` are those moments, `[{ start, end }]`. Estimates placed
+ *   at the same time (videos known only to their day, all at noon) cannot add up to more
+ *   time than passed, so YouTube never counts more than the device's total.
+ * - Any other video session counts 0.
+ * With "includi stime" off the views leave estimated sessions out, so only measures count.
  */
-export function videoWatchedSec(session) {
-  const watched = session?.yt?.watchedSec;
-  if (Number.isFinite(watched)) return Math.max(0, watched);
-  if (session?.estimated === true && Number.isFinite(session.start) && Number.isFinite(session.end)) {
-    return Math.max(0, (session.end - session.start) / 1000);
+export function videoWatch(sessions) {
+  const counted = countable(sessions);
+  const ownedMs = new Map();
+  const devices = new Map();
+  for (const s of counted) {
+    const device = s.device || 'unknown';
+    if (!devices.has(device)) devices.set(device, []);
+    devices.get(device).push(s);
   }
-  return 0;
+  for (const own of devices.values()) {
+    for (const piece of ownedPieces(own)) {
+      if (!ownedMs.has(piece.session)) ownedMs.set(piece.session, []);
+      ownedMs.get(piece.session).push({ start: piece.start, end: piece.end });
+    }
+  }
+  const watch = new Map();
+  for (const s of counted) {
+    if (!s.yt?.videoId) continue;
+    if (Number.isFinite(s.yt.watchedSec)) {
+      watch.set(s, { sec: Math.max(0, s.yt.watchedSec), pieces: null });
+    } else if (s.estimated === true) {
+      const pieces = ownedMs.get(s) ?? [];
+      watch.set(s, { sec: pieces.reduce((sum, p) => sum + (p.end - p.start), 0) / 1000, pieces });
+    } else {
+      watch.set(s, { sec: 0, pieces: null });
+    }
+  }
+  return watch;
 }
 
 function pad2(n) {
@@ -127,17 +162,16 @@ function secondsOf(msByKey) {
  * front. So `totalSec`, `byCategory`, `byHour` and `topDomains` hold each moment once,
  * `totalSec` is the sum of `byDevice`, and `byHour` splits sessions at the hour boundaries.
  * The `youtube` block measures videos on their own: `watchedSec` adds up the playback time
- * of every video session (its estimated length when it is an unmeasured estimate, see
- * videoWatchedSec), `backgroundSec` the full length of the background ones,
+ * of every video session (for an unmeasured estimate, the part of its span that is its own,
+ * see videoWatch), `backgroundSec` the full length of the background ones,
  * `videos` and `shorts` count distinct videos, `topChannels` ranks channels by playback.
  * `firstActivity` and `lastActivity` are local `HH:MM`, null on a day without sessions.
  * Every value in seconds is rounded on its own, so sums of rounded values may differ from
  * the rounded total by a second.
  */
 export function computeDaySummary(day, sessions) {
-  const counted = (sessions ?? []).filter(
-    (s) => s?.day === day && Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start,
-  );
+  const counted = countable(sessions, day);
+  const watch = videoWatch(counted);
 
   const byDeviceMs = new Map([
     ['pc', 0],
@@ -178,7 +212,7 @@ export function computeDaySummary(day, sessions) {
   for (const s of counted) {
     const yt = s.yt;
     if (!yt?.videoId) continue;
-    const watched = videoWatchedSec(s);
+    const watched = watch.get(s)?.sec ?? 0;
     watchedSec += watched;
     if (s.mode === BACKGROUND_MODE) backgroundMs += s.end - s.start;
     (yt.isShort ? shorts : videos).add(yt.videoId);

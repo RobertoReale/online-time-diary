@@ -4,7 +4,7 @@
 // (PLAN.md section 1, "Pure logic is separate from chrome.*").
 
 import { DEFAULT_CATEGORY } from './sessions.js';
-import { computeDaySummary, videoWatchedSec } from './summary.js';
+import { computeDaySummary, videoWatch } from './summary.js';
 import { localDay, nextLocalMidnight } from '../shared/utils.js';
 
 /** Consecutive sessions on the same site closer than this become one block (spec B6). */
@@ -291,8 +291,9 @@ function youtubeLine(summary, sessions) {
   let text = `YouTube: ${videos} video`;
   if (yt.shorts > 0) text += ` (${yt.shorts} ${yt.shorts === 1 ? 'Short' : 'Shorts'})`;
   text += `, ${formatDuration(yt.watchedSec)} guardati`;
-  // An unmeasured video counts its estimated length (videoWatchedSec): say how much.
-  const estimatedSec = sessions.filter((s) => s.yt?.videoId && isEstimated(s)).reduce((sum, s) => sum + videoWatchedSec(s), 0);
+  // An unmeasured video counts its estimated time (videoWatch, `pieces` set): say how much.
+  let estimatedSec = 0;
+  for (const { sec, pieces } of videoWatch(sessions).values()) if (pieces) estimatedSec += sec;
   if (minutesOf(estimatedSec) > 0) text += ` (di cui ~${formatDuration(estimatedSec)} stimati)`;
   if (minutesOf(yt.backgroundSec) > 0) text += `, ${formatDuration(yt.backgroundSec)} in sottofondo`;
   return text;

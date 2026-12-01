@@ -6,7 +6,7 @@ import {
   DATA_CHANGED_INTERVAL_MS,
   DATA_CHANGED_KEY,
   computeDaySummary,
-  videoWatchedSec,
+  videoWatch,
   SUMMARY_VERSION,
   SUMMARY_VERSION_KEY,
   createDataChangedNotifier,
@@ -302,13 +302,25 @@ test('a failed send does not stop later messages', async () => {
   assert.equal(await notify([DAY]), true);
 });
 
-test('videoWatchedSec: the measured playback, else the length of an estimated session, else 0', () => {
-  assert.equal(videoWatchedSec(video(at(10, 0), at(10, 10), { watchedSec: 420 })), 420);
-  const phone = video(at(11, 0), at(11, 12), { watchedSec: null }, { device: 'phone', source: 'yt_account', estimated: true });
-  assert.equal(videoWatchedSec(phone), 720);
-  assert.equal(videoWatchedSec(video(at(12, 0), at(12, 5), { watchedSec: null })), 0, 'a measured session without playback');
-  assert.equal(videoWatchedSec(video(at(12, 0), at(12, 5), { watchedSec: 0 }, { estimated: true })), 0, 'a measure wins');
-  assert.equal(videoWatchedSec(null), 0);
+test('videoWatch: the measured playback, the own part of an estimate, else 0', () => {
+  const measured = video(at(10, 0), at(10, 10), { videoId: 'm', watchedSec: 420 });
+  const phone = video(at(11, 0), at(11, 12), { videoId: 'p', watchedSec: null }, { device: 'phone', source: 'yt_account', estimated: true });
+  const unmeasured = video(at(12, 0), at(12, 5), { videoId: 'u', watchedSec: null });
+  const watch = videoWatch([measured, phone, unmeasured]);
+  assert.deepEqual(watch.get(measured), { sec: 420, pieces: null });
+  assert.deepEqual(watch.get(phone), { sec: 720, pieces: [{ start: at(11, 0), end: at(11, 12) }] });
+  assert.deepEqual(watch.get(unmeasured), { sec: 0, pieces: null });
+});
+
+test('videoWatch: estimates placed at the same time share it, so they never add up to more than passed', () => {
+  const noon = (id) =>
+    video(at(12, 0), at(12, 20), { videoId: id, watchedSec: null }, { device: 'phone', source: 'yt_account', estimated: true });
+  const sessions = [noon('a'), noon('b'), noon('c')];
+  const total = [...videoWatch(sessions).values()].reduce((sum, { sec }) => sum + sec, 0);
+  assert.equal(total, 1200);
+  const summary = computeDaySummary(DAY, sessions);
+  assert.equal(summary.youtube.watchedSec, 1200);
+  assert.equal(summary.youtube.watchedSec <= summary.totalSec, true);
 });
 
 test('computeDaySummary: an estimated video counts its length in watchedSec and in its channel', () => {
@@ -325,6 +337,6 @@ test('computeDaySummary: an estimated video counts its length in watchedSec and 
     { channel: 'Channel B', sec: 1200 },
     { channel: 'Channel A', sec: 300 },
   ]);
-  assert.equal(SUMMARY_VERSION, 2);
+  assert.equal(SUMMARY_VERSION, 3);
   assert.equal(SUMMARY_VERSION_KEY, 'summaryVersion');
 });

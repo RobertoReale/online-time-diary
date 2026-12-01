@@ -694,15 +694,20 @@ once that run has lasted 24 hours. `diarioDebug.ytHistorySync()` runs a read at 
 - `byHour` has 24 values in seconds; a session is split at the hour boundaries (10:50 to
   11:10 adds 600 s to hour 10 and 600 s to hour 11). `topDomains` and
   `youtube.topChannels` list at most 20 entries, largest first.
-- The `youtube` block measures the video sessions on their own, overlap included:
-  `watchedSec` adds up their `yt.watchedSec` or, for an estimated session nobody measured
-  (the phone's videos, the past from Takeout or the Chrome history), its estimated length
-  (`videoWatchedSec`); `backgroundSec` the length of those with
+- The `youtube` block measures the video sessions on their own (`videoWatch`):
+  `watchedSec` adds up the playback the PC measured (`yt.watchedSec`, overlap included)
+  and, for an estimated session nobody measured (the phone's videos, the past from Takeout
+  or the Chrome history), the moments of its span that are its own by the rule above, so
+  estimates placed at the same time (videos known only to their day, all at noon) never
+  count more time than passed and YouTube never exceeds the device's total;
+  `backgroundSec` the length of those with
   `mode: 'background_audio'`, `videos` and `shorts` count distinct video ids (non-Shorts,
-  Shorts), `topChannels` ranks channels by `watchedSec`.
-- `SUMMARY_VERSION` (2) names the way summaries are computed. At start-up the service
+  Shorts), `topChannels` ranks channels by `watchedSec`. The YouTube section of "Oggi",
+  "Video e canali principali" and the journal count the same way.
+- `SUMMARY_VERSION` (3) names the way summaries are computed. At start-up the service
   worker recomputes, once, the stored summaries of the days holding an estimated video when
-  `meta.summaryVersion` is older (version 1 counted those videos as 0 minutes), then stores
+  `meta.summaryVersion` is older (version 1 counted those videos as 0 minutes, version 2
+  counted overlapping estimates more than once), builds their journals again, then stores
   the version; a day whose sessions the retention deleted keeps its summary.
 - `firstActivity` and `lastActivity` are the local `HH:MM` of the first start and the last
   end, null on a day without sessions. Each value is rounded to the second on its own.

@@ -3,6 +3,7 @@
 // (PLAN.md section 1, "Pure logic is separate from chrome.*"); dashboard.js draws it.
 
 import { DEFAULT_CATEGORY } from '../background/sessions.js';
+import { videoWatch } from '../background/summary.js';
 import { resolveCategoryColor } from './categories-model.js';
 
 /** How many sites, videos and channels the lists of the view show. */
@@ -176,13 +177,16 @@ export function categoryBars(summary, colorMap) {
 }
 
 /**
- * The videos of `day` by time watched: `[{ videoId, title, channel, isShort, watchedSec }]`,
+ * The videos of `day` by time watched (videoWatch: measured, or the estimate's own time):
+ * `[{ videoId, title, channel, isShort, watchedSec }]`,
  * at most `limit`. A video watched in several sessions is one entry; its title and
  * channel are the latest known.
  */
 export function topVideos(day, sessions, limit = TOP_SHOWN) {
   const byVideo = new Map();
-  for (const s of daySessions(day, sessions)) {
+  const own = daySessions(day, sessions);
+  const watch = videoWatch(own);
+  for (const s of own) {
     const yt = s.yt;
     if (!yt?.videoId) continue;
     const entry = byVideo.get(yt.videoId) ?? {
@@ -192,7 +196,7 @@ export function topVideos(day, sessions, limit = TOP_SHOWN) {
       isShort: Boolean(yt.isShort),
       watchedSec: 0,
     };
-    entry.watchedSec += Number.isFinite(yt.watchedSec) ? yt.watchedSec : 0;
+    entry.watchedSec += watch.get(s)?.sec ?? 0;
     if (s.title) entry.title = s.title;
     if (yt.channel) entry.channel = yt.channel;
     byVideo.set(yt.videoId, entry);

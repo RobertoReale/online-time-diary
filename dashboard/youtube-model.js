@@ -2,7 +2,7 @@
 // day's sessions. Pure: no chrome.*, indexedDB or document, so node --test can check it
 // (PLAN.md section 1, "Pure logic is separate from chrome.*"); dashboard.js draws it.
 
-import { videoWatchedSec } from '../background/summary.js';
+import { videoWatch } from '../background/summary.js';
 import { TOP_SHOWN, daySessions, dayBounds, formatClock, deviceOf, deviceLabel } from './today-model.js';
 
 const BACKGROUND_MODE = 'background_audio';
@@ -18,8 +18,13 @@ export const YOUTUBE_COLUMNS = Object.freeze([
   { key: 'total', label: 'Totale' },
 ]);
 
-function watchedOf(session) {
-  return videoWatchedSec(session);
+/**
+ * The watched time of the video sessions of `day` (videoWatch over all the day's sessions,
+ * so an estimate counts only the moments no other session of its device holds).
+ */
+function watchOf(day, sessions) {
+  const watch = videoWatch(daySessions(day, sessions));
+  return (session) => watch.get(session) ?? { sec: 0, pieces: null };
 }
 
 /** The video sessions of `day` (those with a `yt.videoId`), in time order. */
@@ -54,10 +59,11 @@ function finishCounts(counts) {
  */
 export function youtubeByDevice(day, sessions) {
   const counts = { pc: emptyCounts(), phone: emptyCounts(), unknown: emptyCounts(), total: emptyCounts() };
+  const watch = watchOf(day, sessions);
   for (const s of videoSessions(day, sessions)) {
     const targets = [counts.total, counts[deviceOf(s)]];
     for (const target of targets) {
-      target.watchedSec += watchedOf(s);
+      target.watchedSec += watch(s).sec;
       if (s.mode === BACKGROUND_MODE) target.backgroundSec += (s.end - s.start) / 1000;
       (s.yt.isShort ? target.shorts : target.videos).add(s.yt.videoId);
     }
@@ -76,10 +82,11 @@ export function youtubeByDevice(day, sessions) {
  */
 export function youtubeChannels(day, sessions, limit = TOP_SHOWN) {
   const byChannel = new Map();
+  const watch = watchOf(day, sessions);
   for (const s of videoSessions(day, sessions)) {
     if (!s.yt.channel) continue;
     const entry = byChannel.get(s.yt.channel) ?? { channel: s.yt.channel, watchedSec: 0, ids: new Set() };
-    entry.watchedSec += watchedOf(s);
+    entry.watchedSec += watch(s).sec;
     entry.ids.add(s.yt.videoId);
     byChannel.set(s.yt.channel, entry);
   }
@@ -98,6 +105,7 @@ export function youtubeChannels(day, sessions, limit = TOP_SHOWN) {
  */
 export function longestVideos(day, sessions, limit = TOP_SHOWN) {
   const byVideo = new Map();
+  const watch = watchOf(day, sessions);
   for (const s of videoSessions(day, sessions)) {
     const yt = s.yt;
     const entry = byVideo.get(yt.videoId) ?? {
@@ -108,7 +116,7 @@ export function longestVideos(day, sessions, limit = TOP_SHOWN) {
       videoDurationSec: null,
       watchedSec: 0,
     };
-    entry.watchedSec += watchedOf(s);
+    entry.watchedSec += watch(s).sec;
     if (s.title) entry.title = s.title;
     if (yt.channel) entry.channel = yt.channel;
     if (Number.isFinite(yt.videoDurationSec) && yt.videoDurationSec > 0) entry.videoDurationSec = yt.videoDurationSec;
@@ -122,26 +130,41 @@ export function longestVideos(day, sessions, limit = TOP_SHOWN) {
 }
 
 /**
- * Playback time of `day` by local hour: 24 values in seconds. A session's playback time
- * is spread over the hours its span covers, in proportion to the part of the span in each
- * hour (the session records how much was played, not when); a part outside the day is
- * left out. Hours come from local Date
- * constructors, so a day with a clock change still has its hours in the right place.
+ * Playback time of `day` by local hour: 24 values in seconds. A measured session's playback
+ * time is spread over the hours its span covers, in proportion to the part of the span in
+ * each hour (the session records how much was played, not when); an estimated one counts
+ * the moments that are its own (videoWatch `pieces`) in the hours they fall in, so an hour
+ * never holds more estimated time than it lasts. A part outside the day is left out. Hours
+ * come from local Date constructors, so a day with a clock change still has its hours in
+ * the right place.
  */
 export function watchedByHour(day, sessions) {
   const { start: dayStart, end: dayEnd } = dayBounds(day);
   const [y, m, d] = day.split('-').map(Number);
   const hourStart = (hour) => new Date(y, m - 1, d, hour).getTime();
   const seconds = new Array(24).fill(0);
-  for (const s of videoSessions(day, sessions)) {
-    const watched = watchedOf(s);
-    const from = Math.max(s.start, dayStart);
-    const to = Math.min(s.end, dayEnd);
-    if (watched === 0 || to <= from) continue;
+  const addSpan = (from, to, sec) => {
     for (let hour = 0; hour < 24; hour++) {
       const overlap = Math.min(to, hourStart(hour + 1)) - Math.max(from, hourStart(hour));
-      if (overlap > 0) seconds[hour] += (watched * overlap) / (s.end - s.start);
+      if (overlap > 0) seconds[hour] += (sec * overlap) / (to - from);
     }
+  };
+  const watch = watchOf(day, sessions);
+  for (const s of videoSessions(day, sessions)) {
+    const { sec, pieces } = watch(s);
+    if (sec === 0) continue;
+    if (pieces) {
+      for (const piece of pieces) {
+        const from = Math.max(piece.start, dayStart);
+        const to = Math.min(piece.end, dayEnd);
+        if (to > from) addSpan(from, to, (to - from) / 1000);
+      }
+      continue;
+    }
+    const from = Math.max(s.start, dayStart);
+    const to = Math.min(s.end, dayEnd);
+    if (to <= from) continue;
+    addSpan(s.start, s.end, sec);
   }
   return seconds.map((sec) => Math.round(sec));
 }
