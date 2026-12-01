@@ -28,14 +28,15 @@ async function restartServiceWorker(context, serviceWorker, extensionId) {
 }
 
 /** Puts `summary` and the summary version `version` straight into the database, as version 1 left them. */
-function storeStale({ summary, version }) {
+function storeStale({ summary, version, journal }) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('diario-attivita');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const idb = request.result;
-      const tx = idb.transaction(['summaries', 'meta'], 'readwrite');
+      const tx = idb.transaction(['summaries', 'meta', 'journals'], 'readwrite');
       tx.objectStore('summaries').put(summary);
+      tx.objectStore('journals').put(journal);
       tx.objectStore('meta').put({ key: 'summaryVersion', value: version });
       tx.oncomplete = () => {
         idb.close();
@@ -87,7 +88,12 @@ test('a summary stored by version 1 gets the estimated minutes of YouTube at the
 
   // What version 1 stored: the same day with 0 s of YouTube.
   const stale = { ...fresh, youtube: { ...fresh.youtube, watchedSec: 0, topChannels: [{ channel: 'Canale Vecchio', sec: 0 }] } };
-  await serviceWorker.evaluate(storeStale, { summary: stale, version: 1 });
+  const builtAt = at(23, 59) + 10 * 60_000;
+  await serviceWorker.evaluate(storeStale, {
+    summary: stale,
+    version: 1,
+    journal: { day, text: 'YouTube: 1 video, 0 min guardati', builtAt },
+  });
   expect((await serviceWorker.evaluate((d) => self.diarioDebug.summary(d), day)).youtube.watchedSec).toBe(0);
 
   await restartServiceWorker(context, serviceWorker, extensionId);
@@ -95,4 +101,11 @@ test('a summary stored by version 1 gets the estimated minutes of YouTube at the
   await expect
     .poll(async () => (await serviceWorker.evaluate((d) => self.diarioDebug.summary(d), day))?.youtube, { timeout: 30_000 })
     .toMatchObject({ watchedSec: 1080, topChannels: [{ channel: 'Canale Vecchio', sec: 1080 }] });
+
+  // Its journal, built before, is built again with the same time, so it stays complete.
+  const journalOf = async () => (await serviceWorker.evaluate(() => self.diarioDebug.allJournals())).find((row) => row.day === day);
+  await expect.poll(async () => (await journalOf())?.text, { timeout: 30_000 }).toContain(
+    'YouTube: 1 video, 18 min guardati (di cui ~18 min stimati)',
+  );
+  expect((await journalOf()).builtAt).toBe(builtAt);
 });

@@ -738,6 +738,9 @@ days are ignored.
   `"title" — channel · guardati W su T min` (seconds for a video under a minute, plus
   "· in sottofondo" for background play), one without a measured watch time
   `~HH:MM · ... (durata non misurata)`; a search reads `HH:MM · device · category · ricerca: "query"`.
+  An unmeasured video opened again on the same device less than 2 minutes after its previous
+  opening ended (a reload, the Chrome history's repeated visits) joins that line, which then
+  says `(durata non misurata, aperto N volte)`.
 - **Estimates are always marked.** `~` before the time of a session whose start is
   approximate, and before the range of a block whose end comes from an estimated duration;
   "(stimato)" after an estimated duration; "ora non nota" when only the day is known (a past

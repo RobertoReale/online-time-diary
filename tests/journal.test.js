@@ -372,3 +372,30 @@ test('sessionLine: one session, nothing merged or dropped, estimates marked', ()
     '10:41–11:05 · PC · YouTube · "Un video" — Canale · guardati 22 su 24 min',
   );
 });
+
+test('buildJournal: a video opened again within 2 minutes is one line that says how many times', () => {
+  const visit = (id, start, end, videoId, title) =>
+    session(id, start, end, {
+      source: 'backfill',
+      domain: 'youtube.com',
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title,
+      estimated: true,
+      category: 'intrattenimento',
+      yt: { videoId, channel: null, isShort: false, videoDurationSec: null, watchedSec: null },
+    });
+  const sessions = [
+    visit('a1', at(1, 2), at(1, 2, 20), 'romaVideo01', 'La fine di Roma'),
+    visit('a2', at(1, 2, 20), at(1, 3), 'romaVideo01', 'La fine di Roma'),
+    visit('b1', at(1, 3), at(1, 3, 30), 'otherVideo1', 'Un altro video'),
+    visit('a3', at(1, 3, 30), at(1, 4), 'romaVideo01', 'La fine di Roma'),
+    visit('a4', at(1, 32), at(1, 33), 'romaVideo01', 'La fine di Roma'),
+  ];
+  const timeline = buildJournal(DAY, sessions).split('## Timeline\n')[1].split('\n\n')[0];
+  assert.equal(
+    timeline,
+    '- 01:02 · PC · YouTube · "La fine di Roma" (durata non misurata, aperto 3 volte)\n' +
+      '- 01:03 · PC · YouTube · "Un altro video" (durata non misurata)\n' +
+      '- 01:32 · PC · YouTube · "La fine di Roma" (durata non misurata)',
+  );
+});

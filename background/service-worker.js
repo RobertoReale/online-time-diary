@@ -390,7 +390,7 @@ const SUMMARY_UPGRADE_BLOCK = 50;
 /**
  * Recomputes, once, the stored summaries an older SUMMARY_VERSION computed differently:
  * version 2 counts the estimated length of unmeasured videos, so only the days holding an
- * estimated video change. Days are taken from their sessions, so a day whose sessions the
+ * estimated video change; their journals already built are built again. Days are taken from their sessions, so a day whose sessions the
  * retention deleted keeps its summary. An interrupted run starts again at the next start.
  */
 async function upgradeSummaries() {
@@ -407,6 +407,11 @@ async function upgradeSummaries() {
   for (let i = 0; i < list.length; i += SUMMARY_UPGRADE_BLOCK) {
     const block = list.slice(i, i + SUMMARY_UPGRADE_BLOCK);
     await db.transaction('rw', db.sessions, db.summaries, () => refreshSummaries(block));
+    // A journal already built says what the old summary said ("0 min guardati"): build it
+    // again, with its own time, so a complete journal stays complete.
+    for (const journal of await db.journals.bulkGet(block)) {
+      if (journal) await storeJournal(journal.day, journal.builtAt);
+    }
   }
   await setMeta(SUMMARY_VERSION_KEY, SUMMARY_VERSION);
   if (list.length > 0) await announce(list);

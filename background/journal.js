@@ -155,7 +155,7 @@ function pageLine(block) {
   return `${time} · ${deviceLabel(block.device)} · ${mainCategory(block.sessions)} · ${site} ${durationText}`;
 }
 
-function videoLine(s) {
+function videoLine(s, opened = 1) {
   const yt = s.yt;
   const measured = Number.isFinite(yt.watchedSec);
   const time = timeText({
@@ -177,10 +177,36 @@ function videoLine(s) {
     else text += ` · guardati ${minutesOf(yt.watchedSec)} min`;
     if (isEstimated(s)) text += ' (stimato)';
   } else {
-    text += ' (durata non misurata)';
+    text += opened > 1 ? ` (durata non misurata, aperto ${opened} volte)` : ' (durata non misurata)';
   }
   if (s.mode === BACKGROUND_MODE) text += ' · in sottofondo';
   return text;
+}
+
+/**
+ * The video sessions to list, each `{ session, opened }`: an unmeasured video opened again on
+ * the same device less than MERGE_GAP_MS after its previous opening ended (a reload, the
+ * history's repeated visits) joins it, so the line says how many times it was opened instead
+ * of repeating itself. Measured videos and videos known only to their day are never joined.
+ */
+function videoEntries(sessions) {
+  const entries = [];
+  const open = new Map();
+  const videos = sessions.filter(isVideo).sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)));
+  for (const s of videos) {
+    const joinable = !Number.isFinite(s.yt.watchedSec) && !dayOnly(s);
+    const key = `${s.device || 'unknown'}|${s.yt.videoId}`;
+    const current = joinable ? open.get(key) : undefined;
+    if (current && s.start - current.end < MERGE_GAP_MS) {
+      current.opened += 1;
+      current.end = Math.max(current.end, s.end);
+      continue;
+    }
+    const entry = { session: s, opened: 1, end: s.end };
+    entries.push(entry);
+    if (joinable) open.set(key, entry);
+  }
+  return entries;
 }
 
 function searchLine(s) {
@@ -197,9 +223,11 @@ function timelineLines(sessions) {
     key: `p${block.device}${block.domain}`,
     text: pageLine(block),
   }));
+  for (const { session: s, opened } of videoEntries(sessions)) {
+    entries.push({ start: s.start, dayOnly: dayOnly(s), key: `v${s.id}`, text: videoLine(s, opened) });
+  }
   for (const s of sessions) {
-    if (isVideo(s)) entries.push({ start: s.start, dayOnly: dayOnly(s), key: `v${s.id}`, text: videoLine(s) });
-    else if (isSearch(s)) entries.push({ start: s.start, dayOnly: dayOnly(s), key: `s${s.id}`, text: searchLine(s) });
+    if (!isVideo(s) && isSearch(s)) entries.push({ start: s.start, dayOnly: dayOnly(s), key: `s${s.id}`, text: searchLine(s) });
   }
   entries.sort((a, b) => a.dayOnly - b.dayOnly || a.start - b.start || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return entries.map((entry) => entry.text);
