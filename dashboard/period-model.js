@@ -126,6 +126,24 @@ export function currentPeriod(kind, today) {
   return weekPeriod(today);
 }
 
+/**
+ * The months the period picker offers (PLAN.md task M9.4): every month of `dataDays` (the
+ * days that have data, `YYYY-MM-DD`, in any order) up to the month of `today`, and the
+ * month of `today` itself, newest first: `[{ value: 'YYYY-MM', label: 'novembre 2026' }]`.
+ * Values that are not days, and days after `today`, are ignored.
+ */
+export function monthChoices(dataDays, today) {
+  const current = today.slice(0, 7);
+  const months = new Set([current]);
+  for (const day of dataDays ?? []) {
+    if (typeof day !== 'string' || !dateOf(day) || day > today) continue;
+    months.add(day.slice(0, 7));
+  }
+  return [...months]
+    .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
+    .map((value) => ({ value, label: periodLabel(monthPeriod(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1)) }));
+}
+
 /** "16–22 novembre 2026", "30 novembre – 6 dicembre 2026", "novembre 2026". */
 export function periodLabel(period) {
   const first = dateOf(period.first);

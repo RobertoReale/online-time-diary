@@ -75,13 +75,14 @@ function mixedDay() {
   ];
 }
 
-test('youtube: the per-device columns are PC, Telefono and the whole day', () => {
+test('youtube: the per-device columns are PC, Telefono, Sconosciuto (optional) and the whole day', () => {
   assert.deepEqual(
-    YOUTUBE_COLUMNS.map((column) => [column.key, column.label]),
+    YOUTUBE_COLUMNS.map((column) => [column.key, column.label, column.optional === true]),
     [
-      ['pc', 'PC'],
-      ['phone', 'Telefono'],
-      ['total', 'Totale'],
+      ['pc', 'PC', false],
+      ['phone', 'Telefono', false],
+      ['unknown', 'Sconosciuto', true],
+      ['total', 'Totale', false],
     ],
   );
 });
@@ -116,19 +117,21 @@ test('youtubeByDevice: the whole day matches the daily summary, unknown devices 
     video(at(22, 0), at(22, 5), { videoId: 'u', watchedSec: 280 }, { device: 'unknown' }),
   ];
   const { youtube } = computeDaySummary(DAY, sessions);
-  const { pc, phone, total } = youtubeByDevice(DAY, sessions);
+  const { pc, phone, unknown, total } = youtubeByDevice(DAY, sessions);
   assert.equal(total.watchedSec, youtube.watchedSec);
   assert.equal(total.videos, youtube.videos);
   assert.equal(total.shorts, youtube.shorts);
   assert.equal(total.backgroundSec, youtube.backgroundSec);
-  // The unknown device is in the total but in neither column.
-  assert.equal(total.watchedSec, pc.watchedSec + phone.watchedSec + 280);
+  // The unknown device is in the total and in its own column.
+  assert.equal(unknown.watchedSec, 280);
+  assert.equal(unknown.videos, 1);
+  assert.equal(total.watchedSec, pc.watchedSec + phone.watchedSec + unknown.watchedSec);
 });
 
 test('youtubeByDevice: a day without videos is all zeros', () => {
   const zero = { watchedSec: 0, watchedMinutes: 0, videos: 0, shorts: 0, backgroundSec: 0, backgroundMinutes: 0 };
-  assert.deepEqual(youtubeByDevice(DAY, [session(at(8, 0), at(9, 0))]), { pc: zero, phone: zero, total: zero });
-  assert.deepEqual(youtubeByDevice(DAY, undefined), { pc: zero, phone: zero, total: zero });
+  assert.deepEqual(youtubeByDevice(DAY, [session(at(8, 0), at(9, 0))]), { pc: zero, phone: zero, unknown: zero, total: zero });
+  assert.deepEqual(youtubeByDevice(DAY, undefined), { pc: zero, phone: zero, unknown: zero, total: zero });
 });
 
 test('youtubeChannels: by playback time over both devices, with the number of distinct videos', () => {

@@ -21,6 +21,7 @@ import {
   formatChange,
   comparisonLines,
   missingSummaryDays,
+  monthChoices,
 } from '../dashboard/period-model.js';
 import { categoryColor } from '../shared/categories.js';
 
@@ -58,6 +59,21 @@ test('WEEKDAYS starts on Monday and ends on Sunday', () => {
       ['dom', 'domenica'],
     ],
   );
+});
+
+test('monthChoices: every month with data up to today, and the current one, newest first', () => {
+  const days = ['2025-11-29', '2026-11-03', '2026-02-14', '2025-11-01', '2026-11-30', 'not-a-day', '2026-02-30', null];
+  assert.deepEqual(monthChoices(days, TODAY), [
+    { value: '2026-11', label: 'novembre 2026' },
+    { value: '2026-02', label: 'febbraio 2026' },
+    { value: '2025-11', label: 'novembre 2025' },
+  ]);
+  // Without data there is still the current month; a day after today is not offered.
+  assert.deepEqual(monthChoices([], TODAY), [{ value: '2026-11', label: 'novembre 2026' }]);
+  assert.deepEqual(monthChoices(['2026-12-01'], TODAY), [{ value: '2026-11', label: 'novembre 2026' }]);
+  // Each value is a period the view can open.
+  const [, february] = monthChoices(days, TODAY);
+  assert.equal(parsePeriod(`mese=${february.value}`, TODAY).first, '2026-02-01');
 });
 
 test('parsePeriod and periodQuery handle week, month and invalid queries', () => {

@@ -8,7 +8,11 @@ import {
   dayBounds,
   daySessions,
   todayStats,
+  devicesSec,
   timelineBlocks,
+  timelineLanes,
+  deviceOf,
+  deviceLabel,
   hourTicks,
   categoryBars,
   topVideos,
@@ -115,14 +119,32 @@ test('todayStats: total, PC / phone, YouTube minutes and videos from the summary
   const summary = computeDaySummary(DAY, sessions);
   assert.deepEqual(todayStats(summary), {
     total: { sec: 7560, text: '2 h 06 min' },
-    devices: { pcSec: 4860, phoneSec: 2700, pcText: '1 h 21 min', phoneText: '45 min', text: '1 h 21 min / 45 min' },
+    devices: {
+      pcSec: 4860,
+      phoneSec: 2700,
+      unknownSec: 0,
+      pcText: '1 h 21 min',
+      phoneText: '45 min',
+      unknownText: '0 min',
+      label: 'PC / telefono',
+      text: '1 h 21 min / 45 min',
+    },
     youtube: { minutes: 46, text: '46 min' },
     videos: { count: 2, text: '2' },
   });
   // A day with nothing recorded yet.
   assert.deepEqual(todayStats(computeDaySummary(DAY, [])), {
     total: { sec: 0, text: '0 min' },
-    devices: { pcSec: 0, phoneSec: 0, pcText: '0 min', phoneText: '0 min', text: '0 min / 0 min' },
+    devices: {
+      pcSec: 0,
+      phoneSec: 0,
+      unknownSec: 0,
+      pcText: '0 min',
+      phoneText: '0 min',
+      unknownText: '0 min',
+      label: 'PC / telefono',
+      text: '0 min / 0 min',
+    },
     youtube: { minutes: 0, text: '0 min' },
     videos: { count: 0, text: '0' },
   });
@@ -142,6 +164,40 @@ test('daySessions keeps what the summary counts, in time order', () => {
   assert.deepEqual(daySessions(DAY, undefined), []);
 });
 
+test('todayStats: the time of an unknown device is a third number, named in the label', () => {
+  const sessions = [
+    session(at(9, 0), at(9, 30)),
+    session(at(13, 0), at(13, 45), { device: 'phone' }),
+    session(at(20, 0), at(21, 0), { device: 'unknown', estimated: true }),
+  ];
+  const { devices } = todayStats(computeDaySummary(DAY, sessions));
+  assert.equal(devices.unknownSec, 3600);
+  assert.equal(devices.label, 'PC / telefono / sconosciuto');
+  assert.equal(devices.text, '30 min / 45 min / 1 h 00 min');
+});
+
+test('devicesSec: every device other than the PC and the phone counts as unknown', () => {
+  assert.deepEqual(devicesSec({ pc: 10, phone: 20, unknown: 30, tablet: 5 }), { pc: 10, phone: 20, unknown: 35 });
+  assert.deepEqual(devicesSec(undefined), { pc: 0, phone: 0, unknown: 0 });
+});
+
+test('deviceOf and deviceLabel: PC, Telefono, and Sconosciuto for anything else', () => {
+  assert.deepEqual(
+    [{ device: 'pc' }, { device: 'phone' }, { device: 'unknown' }, {}, null].map(deviceOf),
+    ['pc', 'phone', 'unknown', 'unknown', 'unknown'],
+  );
+  assert.deepEqual(['pc', 'phone', 'unknown', 'tablet'].map(deviceLabel), ['PC', 'Telefono', 'Sconosciuto', 'Sconosciuto']);
+});
+
+test('timelineLanes: a third lane "Sconosciuto" only on a day with a session of an unknown device', () => {
+  const pc = session(at(6, 0), at(7, 0));
+  const unknown = session(at(20, 0), at(21, 0), { device: 'unknown' });
+  const unknownOtherDay = session(at(20, 0), at(21, 0), { device: 'unknown', day: '2026-11-28' });
+  assert.deepEqual(timelineLanes(DAY, [pc, unknownOtherDay]), ['pc', 'phone']);
+  assert.deepEqual(timelineLanes(DAY, [pc, unknown]), ['pc', 'phone', 'unknown']);
+  assert.deepEqual(timelineLanes(DAY, []), ['pc', 'phone']);
+});
+
 test('timelineBlocks: one block per counted session, on its device lane, placed in the day', () => {
   const page = session(at(6, 0), at(12, 0), { category: 'lavoro', title: 'Relazione' });
   const phone = session(at(18, 0), at(19, 30), { device: 'phone', category: 'social', title: '' });
@@ -156,6 +212,7 @@ test('timelineBlocks: one block per counted session, on its device lane, placed 
       [page.id, 'pc', 'lavoro', categoryColor('lavoro'), false],
       [bg.id, 'pc', 'intrattenimento', categoryColor('intrattenimento'), true],
       [phone.id, 'phone', 'social', categoryColor('social'), false],
+      [unknown.id, 'unknown', 'studio', categoryColor('studio'), false],
     ],
   );
   const [first, second, third] = blocks;

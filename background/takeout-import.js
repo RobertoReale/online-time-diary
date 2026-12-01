@@ -16,8 +16,20 @@ import { LAST_VISIT_MS, MAX_ESTIMATE_MS } from './history-sync.js';
 /** The `meta` key holding the import's progress (see createTakeoutImport). */
 export const TAKEOUT_IMPORT_META_KEY = 'takeoutImport';
 
-/** The message an extension page sends to import events: `{ type, events }`. */
+/**
+ * The message an extension page sends to import events: `{ type, events }`, or
+ * `{ type, importId, count }` once it has sent the `count` events in parts (see
+ * TAKEOUT_PART_MESSAGE).
+ */
 export const TAKEOUT_IMPORT_MESSAGE = 'takeout-import';
+
+/**
+ * A part of the events of one import: `{ type, importId, events }`. A message has a size
+ * limit (64 MiB in Chrome) that a whole watch history can pass, so the dashboard sends the
+ * events in parts and then TAKEOUT_IMPORT_MESSAGE with their `importId` and `count`
+ * (PLAN.md task M9.4).
+ */
+export const TAKEOUT_PART_MESSAGE = 'takeout-import-part';
 
 /** The message the service worker sends to the extension pages after every step of an import. */
 export const TAKEOUT_PROGRESS_MESSAGE = 'takeout-import-progress';
@@ -532,6 +544,37 @@ export function createTakeoutImport({ store, now = () => Date.now() }) {
     /** At the worker's start: finishes an import its last stop interrupted, else nothing. */
     resume() {
       return enqueue(finishInterrupted);
+    },
+  };
+}
+
+/**
+ * The parts of one import while they arrive (TAKEOUT_PART_MESSAGE): only the latest
+ * import's are kept, and only until the import starts. They are a copy of the files the
+ * owner chose, nothing that cannot be sent again: when the worker stops in the middle,
+ * take() fails and the import is started again from the page.
+ */
+export function createTakeoutParts() {
+  let staged = null;
+  return {
+    /** Adds `events` to the import `importId` (a new id drops the parts of any other). */
+    add(importId, events) {
+      if (typeof importId !== 'string' || importId === '') throw new Error('takeout part without an import id');
+      if (staged?.importId !== importId) staged = { importId, events: [] };
+      for (const event of Array.isArray(events) ? events : []) staged.events.push(event);
+      return staged.events.length;
+    },
+
+    /** The events of `importId`, which must be `count`; the parts are dropped either way. */
+    take(importId, count) {
+      const found = staged?.importId === importId ? staged.events : null;
+      staged = null;
+      if (!found || found.length !== count) {
+        throw new Error(
+          `parte dei dati non è arrivata al service worker (${found?.length ?? 0} eventi su ${count}): riprova l'importazione`,
+        );
+      }
+      return found;
     },
   };
 }

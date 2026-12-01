@@ -20,9 +20,9 @@ Each session is classified into a category (see "Classifier"). Each day gets a s
 a journal for an LLM (see "Daily summary" and "Daily journal"). The privacy lists, the
 pause, retention, deletion and backup are in "Impostazioni". Of the past data (the spec's
 A2, milestone M9 of the plan), this PC's Chrome history from before the installation is
-imported (see "History backfill"); of the Google Takeout import, the file parsers and the
-import engine exist (see "Takeout parsers" and "Takeout import"), not yet its page in
-"Impostazioni".
+imported (see "History backfill"), and so is a Google Takeout export the owner chooses in
+"Impostazioni" → "Importa dati passati" (see "Takeout parsers", "Takeout import" and
+"Dashboard").
 
 ## Use
 
@@ -33,8 +33,8 @@ import engine exist (see "Takeout parsers" and "Takeout import"), not yet its pa
   Mese" show the numbers and charts. "Esplora" searches and filters every session and
   exports the results. "Categorie" holds the queue of unclassified sites, the rules and the
   manual corrections. "Diario" shows the daily journals, copies them for an LLM and exports
-  them. "Impostazioni" holds the phone syncs, privacy, pause, retention, backup and deletion
-  (see "Dashboard").
+  them. "Impostazioni" holds the phone syncs, the import of past data, privacy, pause,
+  retention, backup and deletion (see "Dashboard").
 - **The debug page** (`dashboard/debug.html`) lists the raw sessions (see "Debug page").
 - **Backups:** export one from "Impostazioni" → "Backup" at least once a week and keep the
   file outside the browser. Removing the extension or clearing the browser's data deletes
@@ -119,16 +119,21 @@ content/
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
                        dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
-                       "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni", "Privacy",
-                       "Pausa", "Conservazione", "Backup", "Cancellazione dei dati" and the confirmation
-                       dialog); the backup reminder line under the navigation bar
-  today-model.js       pure: what "Oggi" shows (four numbers, timeline blocks, bars, rankings, list)
+                       "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni", "Importa dati
+                       passati", "Privacy", "Pausa", "Conservazione", "Backup", "Cancellazione dei
+                       dati" and the confirmation dialog); the backup reminder line under the
+                       navigation bar
+  today-model.js       pure: what "Oggi" shows (four numbers, timeline lanes and blocks, bars, rankings,
+                       list); the device labels "PC", "Telefono", "Sconosciuto"
   estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
   settings-model.js    pure: the "Sincronizzazioni" section (last reads, flags and warnings in Italian)
                        and the "Privacy" form (values from the stored settings and back); pause
                        lengths, retention choices and texts, deletion requests and their questions
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
-  period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube)
+  period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube,
+                       the months of the month picker)
+  takeout-model.js     pure: "Importa dati passati" (backfill state, the table of Takeout files, size
+                       limit, events in parts, progress bar and result texts)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
   explore-model.js     pure: "Esplora" state in the hash, rows, CSV/JSON/LLM-text exports, bulk category overrides
   journal-model.js     pure: "Diario" days and periods, which journals to build, status line, .md/.json exports
@@ -143,7 +148,8 @@ shared/
   categories.js        the categories of spec B4, their fixed colours and default classification rules
   explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
   privacy.js           pure privacy settings and applyPrivacy, the filter every session is written through
-  takeout.js           pure Google Takeout parsers (M9.2): a file's kind from its content, its events
+  takeout.js           pure Google Takeout parsers (M9.2): a file's kind from its content, its events;
+                       readTakeoutFile (kind and events in one read, M9.4)
 lib/
   dexie.mjs            Dexie.js, IndexedDB wrapper (vendored)
   chart.umd.js         Chart.js, charts (vendored)
@@ -179,6 +185,8 @@ tests/
                        ads and removed videos, title verbs, decoded queries, local days, 50,000 records
   takeout-import.test.js  unit tests for background/takeout-import.js: every rule of the plan against fixed
                        sessions, estimates, the same events twice, the writer's batches, progress and resume
+  takeout-model.test.js  unit tests for dashboard/takeout-model.js: the fixtures' rows, HTML and unknown files,
+                       the 300 MB limit, parts, progress, result and backfill texts
   backfill.test.js     unit tests for background/backfill.js: planning (cut-off, devices, ids, transitions,
                        estimates, YouTube fields), the adapter's progress, batches, install run and resume
   journal-model.test.js  unit tests for dashboard/journal-model.js
@@ -222,6 +230,9 @@ tests/
                            in a batch mixing a stored id and a new one, the stored session is left as it is
     takeout-import.spec.js the takeout-import message: past sessions added and classified, a yt_account video
                            made exact, summaries recomputed, progress messages; importing again changes nothing
+    past-data.spec.js      "Importa dati passati": "Importa di nuovo"; the Takeout fixtures chosen with "Scegli i
+                           file", the table, the counts equal to planTakeoutImport, a second import adds no
+                           session; the month picker opens the fixtures' month; the lane "Sconosciuto" in "Oggi"
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -490,6 +501,8 @@ what is already stored is skipped.
 
 `shared/takeout.js` reads the files of a Google Takeout export (spec A2, PLAN.md task M9.2).
 It is pure: it takes a file's text or parsed JSON and returns events; nothing is written yet.
+`readTakeoutFile(text)` gives a file's kind and the events of that kind's parser, parsing the
+JSON once.
 Takeout translates folder names, file names and titles into the account's language, so
 nothing depends on them: `detectTakeoutFile(text)` decides by content alone. HTML text is
 `html`; an object with a `Browser History` array is `chrome-history`; an array of activity
@@ -560,7 +573,13 @@ session), `live` (a search or page from `trackingStartedAt` on), `covered` (a pa
 backfill covers) and `filtered` (dropped by the privacy filter while writing).
 
 An extension page sends `{ type: 'takeout-import', events }`; the answer is `{ ok: true,
-state, added, updated, skipped, oldest, newest, ... }` or `{ ok: false, error }`. The
+state, added, updated, skipped, oldest, newest, ... }` or `{ ok: false, error }`. A message
+has a size limit (64 MiB in Chrome) that a whole watch history can pass, so the dashboard
+sends the events first in parts, `{ type: 'takeout-import-part', importId, events }`, and
+then `{ type: 'takeout-import', importId, count }`. The worker keeps the parts of the latest
+import in memory only until it starts (`createTakeoutParts`): they are a copy of the files,
+and if the worker stops in between, the import fails with a message to start it again. A
+synthetic 150,000-video watch history (a 50 MB file) imported this way in about 70 s. The
 writer reads the stored sessions the events can match (by id, by `yt.videoId`, and those
 with a search in the window of the past searches), plans, then writes the new sessions
 1,000 at a time through the tracker's write path (privacy filter, classifier, `ytSeen`
@@ -735,8 +754,8 @@ B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazio
 view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
 `#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
 (`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
-"Impostazioni" has the "Sincronizzazioni", "Privacy", "Pausa", "Conservazione", "Backup"
-and "Cancellazione dei dati" sections. When a backup is due (see "Backup"), a line under
+"Impostazioni" has the "Sincronizzazioni", "Importa dati passati", "Privacy", "Pausa",
+"Conservazione", "Backup" and "Cancellazione dei dati" sections. When a backup is due (see "Backup"), a line under
 the navigation bar says so on every view, with a link to "Impostazioni".
 
 "Oggi" reads today's sessions and stored summary straight from the database, in one
@@ -744,22 +763,25 @@ transaction. A day stored before the summaries existed gets its summary computed
 `computeDaySummary`. The view shows:
 
 - four numbers: total time, PC / phone time, minutes of YouTube watched, number of videos
-  (Shorts are not counted here);
-- a 24-hour timeline with a "PC" lane and a "Telefono" lane. Each session of the day is
-  one block on its device's lane, coloured by its category. A video in the background is
-  drawn as a thinner strip over the lower part of the page in front that it overlaps.
-  Sessions of an `unknown` device have no lane;
+  (Shorts are not counted here). When the day has time of an `unknown` device (a Takeout
+  import), it is a third value and the label reads "PC / telefono / sconosciuto";
+- a 24-hour timeline with a "PC" lane and a "Telefono" lane, and a third lane
+  "Sconosciuto" only on a day that has a session of an `unknown` device (any `device` other
+  than `pc` and `phone`). Each session of the day is one block on its device's lane,
+  coloured by its category. A video in the background is drawn as a thinner strip over the
+  lower part of the page in front that it overlaps;
 - the bars by category (Chart.js, minutes), the top sites, and the top videos and
   channels (10 of each);
 - a YouTube section (spec B5, "Vista YouTube"), described below;
 - the chronological list of the day's sessions.
 
-The YouTube section shows, for the PC, the phone and the whole day: minutes watched,
+The YouTube section shows, for the PC, the phone (a column "Sconosciuto" for an `unknown`
+device, on a day that has a video of one) and the whole day: minutes watched,
 number of videos, number of Shorts and minutes in the background. They are measured like
 the summary's `youtube` block, so the "Totale" column matches it: minutes watched add up
 each video session's playback time, background minutes the full length of the background
 sessions, videos and Shorts are distinct ids (a video seen on both devices counts on each
-device and once in the total; sessions of an `unknown` device count only in the total).
+device and once in the total).
 Below them:
 
 - the top channels by playback time, with how many distinct videos of each;
@@ -772,7 +794,10 @@ Below them:
   played, not when, so its playback time is spread over the hours it spans, in proportion.
 
 "Settimana / Mese" (pure `dashboard/period-model.js`) reads the daily `summaries` of the
-chosen week (Monday–Sunday) or month and the preceding one; missing summaries for past
+chosen week (Monday–Sunday) or month and the preceding one. Besides "‹ Precedente",
+"Attuale" and "Successivo ›", a month picker lists every month with data (a stored summary
+or sessions, up to the current month), so months of imported past data are one choice
+away; missing summaries for past
 days are computed with `computeDaySummary` and stored. Ongoing periods are compared on
 the elapsed days only, against the same number of first days of the previous period. It
 shows:
@@ -809,6 +834,24 @@ so the visit sync is off) and `meta.ytHistoryNoVideosWarning` (no video for 24 h
 them, the spec's assumption (B3a, "Presupposto"): other computers synced to the same Google
 account would count as "telefono". The section reads `meta` when the view opens and every
 30 s.
+
+"Importa dati passati" (pure `dashboard/takeout-model.js`, PLAN.md task M9.4) has two
+sources. "Cronologia di Chrome di questo PC" shows `meta.backfill` (the period covered and
+the number of visits read, or the run in progress) and "Importa di nuovo", which sends
+`{ type: 'backfill-run' }` and runs the backfill again (see "History backfill").
+"Google Takeout" has "Scegli la cartella Takeout" (`<input type="file" webkitdirectory>`)
+and "Scegli i file" (`multiple`, `.json`). Every chosen file is listed in a table: a file
+over 300 MB is refused unread; one that is neither `.json` nor `.html` (pictures, CSV) is
+listed as "non riconosciuto" unread; the others are read in the page and recognised by
+`readTakeoutFile` (see "Takeout parsers"), with their kind, number of events and dates,
+"non riconosciuto" for an unknown file, and for an HTML export the message to export again
+in JSON. `archive_browser.html`, the index page of every Takeout archive, is not an
+export and gets no message. "Importa" sends the events of the recognised files to the
+service worker in parts of 20,000 (`takeout-import-part` messages, then `takeout-import`
+with the count; see "Takeout import"), shows a progress bar from the
+`takeout-import-progress` messages, and then the counts added, updated and skipped (with the
+reasons) and the period covered. Below, step-by-step instructions in Italian for the export
+on takeout.google.com and for checking YouTube's auto-delete at myactivity.google.com.
 
 The "Privacy" section is a form: the blacklist and the "solo dominio" list (one domain per
 line), the `file://` box and the minimum session length in seconds (0 to 600, default 3).

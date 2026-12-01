@@ -8,8 +8,21 @@ import { resolveCategoryColor } from './categories-model.js';
 /** How many sites, videos and channels the lists of the view show. */
 export const TOP_SHOWN = 10;
 
-/** The two lanes of the timeline, by the session's `device`. */
-export const DEVICE_LABELS = Object.freeze({ pc: 'PC', phone: 'Telefono' });
+/**
+ * The devices of a session, by its `device`, with the label every view shows. 'unknown' is
+ * a session whose source cannot tell the device (a Takeout import, PLAN.md phase M9).
+ */
+export const DEVICE_LABELS = Object.freeze({ pc: 'PC', phone: 'Telefono', unknown: 'Sconosciuto' });
+
+/** 'pc', 'phone' or 'unknown': the device of `session`, any other value counting as unknown. */
+export function deviceOf(session) {
+  return session?.device === 'pc' || session?.device === 'phone' ? session.device : 'unknown';
+}
+
+/** The label of `device` ('PC', 'Telefono', 'Sconosciuto'). */
+export function deviceLabel(device) {
+  return device === 'pc' || device === 'phone' ? DEVICE_LABELS[device] : DEVICE_LABELS.unknown;
+}
 
 const BACKGROUND_MODE = 'background_audio';
 
@@ -50,24 +63,45 @@ export function daySessions(day, sessions) {
 }
 
 /**
+ * The seconds of a summary's `byDevice` as `{ pc, phone, unknown }`, every device other
+ * than the PC and the phone counted as unknown.
+ */
+export function devicesSec(byDevice) {
+  const result = { pc: 0, phone: 0, unknown: 0 };
+  for (const [device, sec] of Object.entries(byDevice ?? {})) {
+    if (Number.isFinite(sec)) result[device === 'pc' || device === 'phone' ? device : 'unknown'] += sec;
+  }
+  return result;
+}
+
+/** The label of the devices number: "PC / telefono", "/ sconosciuto" added when it has time. */
+export function devicesStatLabel(unknownSec) {
+  return unknownSec > 0 ? 'PC / telefono / sconosciuto' : 'PC / telefono';
+}
+
+/**
  * The four numbers at the top of the view, from the day's summary: total time, PC and
- * phone time, minutes of YouTube watched, number of videos. Each has its raw value and
- * the text shown.
+ * phone time (and the time of an unknown device, when there is any), minutes of YouTube
+ * watched, number of videos. Each has its raw value and the text shown.
  */
 export function todayStats(summary) {
   const totalSec = summary?.totalSec ?? 0;
-  const pcSec = summary?.byDevice?.pc ?? 0;
-  const phoneSec = summary?.byDevice?.phone ?? 0;
+  const { pc: pcSec, phone: phoneSec, unknown: unknownSec } = devicesSec(summary?.byDevice);
   const youtubeMinutes = Math.round((summary?.youtube?.watchedSec ?? 0) / 60);
   const videos = summary?.youtube?.videos ?? 0;
+  const texts = [formatDuration(pcSec), formatDuration(phoneSec)];
+  if (unknownSec > 0) texts.push(formatDuration(unknownSec));
   return {
     total: { sec: totalSec, text: formatDuration(totalSec) },
     devices: {
       pcSec,
       phoneSec,
+      unknownSec,
       pcText: formatDuration(pcSec),
       phoneText: formatDuration(phoneSec),
-      text: `${formatDuration(pcSec)} / ${formatDuration(phoneSec)}`,
+      unknownText: formatDuration(unknownSec),
+      label: devicesStatLabel(unknownSec),
+      text: texts.join(' / '),
     },
     youtube: { minutes: youtubeMinutes, text: `${youtubeMinutes} min` },
     videos: { count: videos, text: String(videos) },
@@ -83,24 +117,33 @@ function sessionLabel(s) {
 }
 
 /**
+ * The lanes of the timeline of `day`: 'pc' and 'phone' always, 'unknown' ("Sconosciuto")
+ * only when the day has a session of an unknown device (PLAN.md task M9.4).
+ */
+export function timelineLanes(day, sessions) {
+  const lanes = ['pc', 'phone'];
+  if (daySessions(day, sessions).some((s) => deviceOf(s) === 'unknown')) lanes.push('unknown');
+  return lanes;
+}
+
+/**
  * The blocks of the 24-hour timeline: one per session of `day`, on the lane of its device
- * ('pc' or 'phone'; a session of an unknown device has no lane), placed as a percentage of
- * the day and coloured by category. A video in the background is flagged, so it can be
- * drawn apart from the page in front that it overlaps (PLAN.md invariant 11); so is an
- * estimated session, drawn hatched (spec B3b).
+ * ('pc', 'phone' or 'unknown', see deviceOf), placed as a percentage of the day and
+ * coloured by category. A video in the background is flagged, so it can be drawn apart
+ * from the page in front that it overlaps (PLAN.md invariant 11); so is an estimated
+ * session, drawn hatched (spec B3b).
  */
 export function timelineBlocks(day, sessions, colorMap) {
   const bounds = dayBounds(day);
   const length = bounds.end - bounds.start;
   return daySessions(day, sessions)
-    .filter((s) => Object.hasOwn(DEVICE_LABELS, s.device))
     .map((s) => {
       const from = Math.max(s.start, bounds.start);
       const to = Math.min(s.end, bounds.end);
       const category = s.category || DEFAULT_CATEGORY;
       return {
         id: s.id,
-        lane: s.device,
+        lane: deviceOf(s),
         leftPct: ((from - bounds.start) / length) * 100,
         widthPct: (Math.max(0, to - from) / length) * 100,
         category,
@@ -168,7 +211,7 @@ export function sessionRows(day, sessions, colorMap) {
       id: s.id,
       time: `${formatClock(s.start)}–${formatClock(s.end)}`,
       durationSec: Math.round((s.end - s.start) / 1000),
-      device: Object.hasOwn(DEVICE_LABELS, s.device) ? DEVICE_LABELS[s.device] : 'Sconosciuto',
+      device: deviceLabel(deviceOf(s)),
       category,
       color: resolveCategoryColor(category, colorMap),
       title: s.title || s.domain || '',
