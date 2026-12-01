@@ -1115,3 +1115,32 @@ included. Do not edit them by hand. To refresh one:
   - Folder and file names were `Takeout/YouTube and YouTube Music/history/`,
     `Takeout/My Activity/<product>/MyActivity.json` and `Takeout/Chrome/History.json`;
     detection never reads them.
+
+## How this project was built
+
+This extension was not written by hand, and not in one long chat with an AI either. It was
+built by a small, repeatable process that anyone can reuse:
+
+1. **A specification first.** The owner described what they wanted, in their own language
+   (`docs/spec-it.md`): what to record, what to show, the known limits.
+2. **A plan made of small, checkable tasks.** `PLAN.md` turns the spec into numbered tasks.
+   Each one says what to change, what it may touch, and exactly when it is *done*. The
+   project's invariants, the rules no task may break, sit at the top. `AGENT-RULES.md` says
+   how an agent behaves while working (language, commits, when to stop and ask).
+3. **An unattended runner.** [phasekit](https://github.com/RobertoReale/phasekit) walks the
+   plan one task at a time: a fresh coding-agent session per task on its own git branch, the
+   gates (`npm test`, `npx playwright test`) before every merge, an independent reviewer
+   from another model family, an arbiter for technical questions, lessons passed from one
+   task to the next, and a stop whenever only a person can decide. Two of those stops, the
+   *decision gates*, waited for real data from the owner; that data never enters git.
+4. **A person in charge, through a conversational operator.** The owner did not drive
+   phasekit by typing commands. They opened the repository in VS Code and talked, in plain
+   language, to an AI coding assistant (Claude Code), which operated phasekit for them:
+   checking progress, quota and the forecast, correcting a lesson that turned out wrong,
+   drafting plan amendments on a side branch and checking them with `phasekit lint`,
+   moving the work to another account when one ran low, and scheduling what had to happen
+   after the run finished. The owner made the decisions; the assistant did the typing and
+   the checking; phasekit did the long, repetitive part overnight.
+
+The result is visible in the history: one commit per task, each merged only with both
+gates green, and a ledger at the end of `PLAN.md` that says what is done.
