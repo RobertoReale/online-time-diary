@@ -58,7 +58,10 @@ test('the backfill imports the visits made before trackingStartedAt, and a secon
   for (const session of imported) {
     expect(session.id).toMatch(/^hist-\d+$/);
     expect(session).toMatchObject({ device: 'pc', timePrecision: 'exact', estimated: true });
-    expect(session.start).toBeLessThanOrEqual(before);
+    // visitTime has a fraction of a millisecond and the backfill rounds it to the nearest
+    // one, so a visit in the second half of the millisecond `before` was read in starts at
+    // before + 1 (seen: start 1 ms after `before` under a full run).
+    expect(session.start).toBeLessThanOrEqual(before + 1);
   }
   expect(result.oldest).toBe(Math.min(...imported.map((session) => session.start)));
   expect(result.newest).toBe(Math.max(...imported.map((session) => session.start)));

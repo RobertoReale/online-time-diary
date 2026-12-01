@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
+  IGNORED_REASONS,
+  IMPORTED_KINDS,
   detectTakeoutFile,
   parseYtWatch,
   parseYtSearch,
@@ -115,6 +117,69 @@ test('detectTakeoutFile needs more than half of the linked records to be of the 
   }));
   assert.equal(detectTakeoutFile(JSON.stringify([...watch, ...others])), 'unknown');
   assert.equal(detectTakeoutFile(JSON.stringify([...watch, ...others.slice(1)])), 'yt-watch');
+});
+
+// --- the YouTube activity log ("My Activity" → YouTube, PLAN.md task M9.5) ---------------
+
+/** `n` records of the activity log, all of the same shape, invented titles. */
+function activityRecords(n, { title, titleUrl, details }) {
+  return Array.from({ length: n }, (_, i) => ({
+    header: 'YouTube',
+    title: `${title} ${i}`,
+    titleUrl: titleUrl(i),
+    ...(details ? { details } : {}),
+    products: ['YouTube'],
+    time: new Date(2026, 10, 20, 10, 0, i).toISOString(),
+  }));
+}
+
+const videoLink = (i) => `https://www.youtube.com/watch?v=vid${String(i).padStart(8, '0')}`;
+const AD_DETAILS = [{ name: 'From Google Ads' }];
+
+test('detectTakeoutFile: video links mixed with searches or subscriptions are the activity log', () => {
+  const watched = activityRecords(30, { title: 'Watched Invented Video', titleUrl: videoLink });
+  const liked = activityRecords(20, { title: 'Liked Invented Video', titleUrl: videoLink });
+  const searched = activityRecords(5, {
+    title: 'Searched for invented query',
+    titleUrl: (i) => `https://www.youtube.com/results?search_query=invented+${i}`,
+  });
+  const subscribed = activityRecords(5, {
+    title: 'Subscribed to Invented Channel',
+    titleUrl: (i) => `https://www.youtube.com/channel/UCinvented${i}`,
+  });
+  assert.equal(detectTakeoutFile(JSON.stringify([...watched, ...liked, ...searched, ...subscribed])), 'yt-activity');
+  // Either sign is enough: the log of an account with search history paused has no searches.
+  assert.equal(detectTakeoutFile(JSON.stringify([...watched, ...liked, ...searched])), 'yt-activity');
+  assert.equal(detectTakeoutFile(JSON.stringify([...watched, ...liked, ...subscribed])), 'yt-activity');
+  // The titles play no part: the same log in Italian.
+  const italian = [...watched, ...liked, ...searched].map((r, i) => ({ ...r, title: `Hai guardato ${i}` }));
+  assert.equal(detectTakeoutFile(JSON.stringify(italian)), 'yt-activity');
+  // Nothing of it is imported.
+  assert.deepEqual(readTakeoutFile(JSON.stringify([...watched, ...searched])), { kind: 'yt-activity', events: [] });
+});
+
+test('detectTakeoutFile: a watch history stays yt-watch below 1 % of searches and channels, and with ads', () => {
+  const searchAt = (i) => `https://www.youtube.com/results?search_query=invented+${i}`;
+  const search = activityRecords(1, { title: 'Searched for invented query', titleUrl: searchAt });
+  assert.equal(detectTakeoutFile(JSON.stringify([...activityRecords(199, { title: 'Watched', titleUrl: videoLink }), ...search])), 'yt-watch');
+  assert.equal(detectTakeoutFile(JSON.stringify([...activityRecords(99, { title: 'Watched', titleUrl: videoLink }), ...search])), 'yt-activity');
+  // Ads are not activities of the owner: a watch history holds them, whatever they link to.
+  const ads = activityRecords(10, { title: 'Visited', titleUrl: searchAt, details: AD_DETAILS });
+  assert.equal(detectTakeoutFile(JSON.stringify([...activityRecords(40, { title: 'Watched', titleUrl: videoLink }), ...ads])), 'yt-watch');
+  // A search history holding ad videos is still a search history.
+  const searches = activityRecords(40, { title: 'Searched for', titleUrl: searchAt });
+  const adVideos = activityRecords(10, { title: 'Watched', titleUrl: videoLink, details: AD_DETAILS });
+  assert.equal(detectTakeoutFile(JSON.stringify([...searches, ...adVideos])), 'yt-search');
+});
+
+test('every kind detectTakeoutFile gives is imported or ignored with a reason, never both', () => {
+  const kinds = ['yt-watch', 'yt-search', 'google-search', 'chrome-history', 'yt-activity', 'html', 'unknown'];
+  assert.deepEqual([...IMPORTED_KINDS].sort(), ['chrome-history', 'google-search', 'yt-search', 'yt-watch']);
+  for (const kind of kinds) {
+    const reason = IGNORED_REASONS[kind];
+    assert.notEqual(IMPORTED_KINDS.includes(kind), typeof reason === 'string' && reason.length > 0, kind);
+  }
+  assert.deepEqual(Object.keys(IGNORED_REASONS).sort(), ['html', 'unknown', 'yt-activity']);
 });
 
 // --- parseYtWatch ----------------------------------------------------------------------

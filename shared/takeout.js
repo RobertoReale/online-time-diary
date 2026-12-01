@@ -53,6 +53,12 @@ function linkKind(url) {
   return null;
 }
 
+/** True for a link to a YouTube channel page (`/channel/<id>`), what a subscription links to. */
+function isChannelLink(url) {
+  const parsed = parseUrl(url);
+  return Boolean(parsed && isYouTubeHost(parsed.hostname) && parsed.pathname.startsWith('/channel/'));
+}
+
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -69,6 +75,9 @@ function isActivityRecord(record) {
  * 'yt-search' or 'google-search' when more than half of the records that have a
  * `titleUrl` link to a YouTube video, a YouTube search or a Google search; 'unknown'
  * otherwise (not JSON, an empty array, any other shape).
+ * A file of video links that also holds activities a watch history never does (YouTube
+ * searches or channel pages, not ads, in at least ACTIVITY_LOG_SHARE of the linked
+ * records) is 'yt-activity': "My Activity" → YouTube, see IGNORED_REASONS.
  */
 export function detectTakeoutFile(text) {
   return readText(text).kind;
@@ -91,6 +100,13 @@ function readText(text) {
   return { kind: kindOfJson(json), json };
 }
 
+/**
+ * The share of the linked records that, as YouTube searches or channel pages, makes a file
+ * of video links the activity log rather than the watch history. The owner's activity log
+ * (PLAN.md task M9.5) had about 15%, the watch history none.
+ */
+const ACTIVITY_LOG_SHARE = 0.01;
+
 /** The kind of a parsed Takeout file (see detectTakeoutFile). */
 function kindOfJson(json) {
   if (isObject(json) && Array.isArray(json['Browser History'])) return 'chrome-history';
@@ -99,14 +115,19 @@ function kindOfJson(json) {
 
   const counts = { 'yt-watch': 0, 'yt-search': 0, 'google-search': 0 };
   let linked = 0;
+  // Records of a YouTube activity log that a watch history never holds.
+  let activityOnly = 0;
   for (const record of json) {
     if (!isActivityRecord(record) || typeof record.titleUrl !== 'string') continue;
     linked += 1;
     const kind = linkKind(record.titleUrl);
     if (kind) counts[kind] += 1;
+    if (kind !== 'yt-watch' && !isAd(record) && (kind === 'yt-search' || isChannelLink(record.titleUrl))) activityOnly += 1;
   }
   for (const [kind, count] of Object.entries(counts)) {
-    if (count * 2 > linked) return kind;
+    if (count * 2 <= linked) continue;
+    if (kind === 'yt-watch' && activityOnly >= linked * ACTIVITY_LOG_SHARE) return 'yt-activity';
+    return kind;
   }
   return 'unknown';
 }
@@ -232,6 +253,20 @@ const PARSERS = Object.freeze({
   'yt-search': parseYtSearch,
   'google-search': parseGoogleSearch,
   'chrome-history': parseChromeHistory,
+});
+
+/** The kinds of file whose events are imported. */
+export const IMPORTED_KINDS = Object.freeze(Object.keys(PARSERS));
+
+/** Why a file of each other kind detectTakeoutFile gives is not imported. */
+export const IGNORED_REASONS = Object.freeze({
+  html: 'an HTML export: events are read from the JSON format only',
+  // Verified on the owner's export (PLAN.md task M9.5): its likes, dislikes and shares
+  // link to the video like a watch and differ from one only in the title's wording, which
+  // Takeout translates; its watches and searches are the two history files' records.
+  'yt-activity':
+    'the YouTube activity log ("My Activity" → YouTube): likes and shares look like watches, and its watches and searches are in the watch and search histories',
+  unknown: 'not a kind of file the import reads',
 });
 
 /**

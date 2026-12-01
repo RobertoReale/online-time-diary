@@ -182,7 +182,10 @@ tests/
   retention.test.js    unit tests for background/retention.js: cutoff days, the run, the daily alarm
   backup.test.js       unit tests for background/backup.js: file format, merge by key, reminder and its texts
   takeout-parse.test.js  unit tests for shared/takeout.js: detection of the English and Italian fixtures,
-                       ads and removed videos, title verbs, decoded queries, local days, 50,000 records
+                       the activity log, ads and removed videos, title verbs, decoded queries, local days,
+                       50,000 records
+  takeout-real.test.js  the owner's real Takeout export (tests/fixtures/private/takeout/, skipped when
+                       absent): every file's kind, video ids, times, the same ids on every plan
   takeout-import.test.js  unit tests for background/takeout-import.js: every rule of the plan against fixed
                        sessions, estimates, the same events twice, the writer's batches, progress and resume
   takeout-model.test.js  unit tests for dashboard/takeout-model.js: the fixtures' rows, HTML and unknown files,
@@ -509,7 +512,13 @@ nothing depends on them: `detectTakeoutFile(text)` decides by content alone. HTM
 records (`header`, `time`, `titleUrl`) is `yt-watch`, `yt-search` or `google-search` when
 more than half of the records that have a `titleUrl` link to a YouTube video, a YouTube
 search (`/results?search_query=`) or a Google search (`google.<tld>/search?q=`); anything
-else is `unknown`.
+else is `unknown`. A file of video links that also holds YouTube searches or channel pages
+(ads aside) in at least 1% of its linked records is `yt-activity`, the YouTube activity log
+of "My Activity" (PLAN.md task M9.5): its likes, dislikes and shares link to the video
+exactly as a watch does, and differ from one only in the title's translated wording, so it
+is not imported; its watches and searches are those of the two YouTube history files.
+`IMPORTED_KINDS` lists the kinds whose events are imported, `IGNORED_REASONS` says why each
+other kind (`html`, `yt-activity`, `unknown`) is not.
 
 | Parser | Events |
 |---|---|
@@ -846,7 +855,8 @@ listed as "non riconosciuto" unread; the others are read in the page and recogni
 `readTakeoutFile` (see "Takeout parsers"), with their kind, number of events and dates,
 "non riconosciuto" for an unknown file, and for an HTML export the message to export again
 in JSON. `archive_browser.html`, the index page of every Takeout archive, is not an
-export and gets no message. "Importa" sends the events of the recognised files to the
+export and gets no message. The YouTube activity log ("Le mie attività" → YouTube) is
+listed as "Attività YouTube (Le mie attività)" with the reason it is not imported. "Importa" sends the events of the recognised files to the
 service worker in parts of 20,000 (`takeout-import-part` messages, then `takeout-import`
 with the count; see "Takeout import"), shows a progress bar from the
 `takeout-import-progress` messages, and then the counts added, updated and skipped (with the
@@ -1072,3 +1082,36 @@ included. Do not edit them by hand. To refresh one:
 - **The backup reminder needs something to count from.** "Ogni 7 giorni senza backup"
   counts from the last backup. Before the first one, it counts from the oldest recorded
   session, so a new installation shows no reminder until it has a week of data.
+- **A real Takeout export holds more than the spec's three files, and each file holds more
+  than its name says** (checked at PLAN.md task M9.5 on the owner's export, in English, by
+  structure only):
+  - **"My Activity" → YouTube** (`My Activity/YouTube/MyActivity.json`) is an array of the
+    same activity records as the watch history, and most of its links are videos, so it
+    was read as a watch history. It also holds likes, dislikes and shares, whose records
+    link to the video exactly like a watch (same fields, same `activityControls`, same
+    `subtitles`) and differ only in the title's leading verb, which Takeout translates;
+    plus YouTube searches, subscriptions (links to `/channel/<id>`) and viewed posts. Its
+    likes went back further than its watches. Its watches and searches are the
+    records of the two history files (same time and video for 98% of the watches), and
+    the rest would be double counted near them. It is now detected as `yt-activity` and
+    not imported (see "Takeout parsers").
+  - **`watch-history.json`** also holds viewed community posts (links to `/post/<id>`),
+    ads (`details` "From Google Ads", `activityControls` with "Web & App Activity"; links to
+    videos, to `google.com/url` redirects or to the Play Store) and removed videos (no
+    `titleUrl`). Every record has `activityControls`. A few times have no milliseconds
+    (`…T10:00:00Z`). Only videos that are not ads are imported, as before.
+  - **`search-history.json`** also holds ads: videos and visited links, none of them a
+    search link, so none is imported.
+  - **"My Activity" → Search** also holds visited results (`google.com/url?q=` redirects),
+    places (`local.google.com/place`), searches in other tabs (`/search?q=` with `udm` or
+    `tbm`, imported as searches) and image searches with no `titleUrl` (title only: no
+    query to read, so not imported). Some records carry `locationInfos`.
+  - **Chrome's `History.json`** holds, next to `Browser History`, the arrays `Typed Url`,
+    `Session` and `Shared Tab Group`. Its entries have `page_transition_qualifier` (not
+    `page_transition`), `favicon_url` and `client_id`, one per synced device: the history is
+    the account's, from more than one device, and nothing says which one is this PC, so its
+    pages keep `device: 'unknown'`. It covers about the last 90 days only, the same period
+    as the backfill of this PC's history, and holds `chrome-extension://` pages (ignored).
+  - Folder and file names were `Takeout/YouTube and YouTube Music/history/`,
+    `Takeout/My Activity/<product>/MyActivity.json` and `Takeout/Chrome/History.json`;
+    detection never reads them.

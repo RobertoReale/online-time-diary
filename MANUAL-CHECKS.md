@@ -358,3 +358,67 @@ registrazione. Bastano 10 minuti.
     i siti né nell'elenco delle sessioni.
 12. La pausa si può mettere anche dall'icona: cliccarla, poi **"1 ora"**. L'icona mostra
     "II". Cliccare **"Riprendi"** nella stessa finestra per togliere la pausa.
+
+## M9 — Dati passati
+
+Serve a controllare che l'estensione mostri anche il tempo passato prima di installarla:
+la cronologia di Chrome di questo PC e l'esportazione di Google Takeout. Prima di
+cominciare serve un'esportazione Takeout in formato JSON, scaricata ed estratta (le
+istruzioni sono nella dashboard, al passo 3). Conviene fare un backup prima (sezione M8):
+l'importazione non cancella niente, ma aggiunge molte sessioni. Bastano 20 minuti.
+
+**La cronologia di Chrome di questo PC**
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard: cliccare l'icona dell'estensione nella barra di Chrome, poi
+   **"Apri dashboard"**. Nella barra in alto cliccare **"Impostazioni"** e scendere fino al
+   riquadro **"Importa dati passati"**.
+3. Nella parte **"Cronologia di Chrome di questo PC"** leggere la riga **"Periodo
+   coperto: dal ... al ..."** e il numero di visite lette. Il periodo deve iniziare circa 3
+   mesi fa (Chrome conserva circa 90 giorni di cronologia) e finire più o meno quando
+   l'estensione ha iniziato a registrare. Se compare "Non ancora importata.", cliccare
+   **"Importa di nuovo"** e aspettare che compaia il periodo.
+
+**L'esportazione di Google Takeout**
+
+4. Se non si ha ancora un'esportazione, aprire **"Come scaricare i tuoi dati da Google
+   Takeout"** (in fondo al riquadro) e seguire i passi. L'esportazione può richiedere da
+   qualche minuto a qualche giorno; Google manda un'email quando è pronta. Scaricare il
+   file zip ed estrarlo (tasto destro sul file → "Estrai tutto").
+5. Nella parte **"Google Takeout"** cliccare **"Scegli la cartella Takeout"** e scegliere la
+   cartella estratta. Chrome chiede di confermare il caricamento dei file: confermare (i
+   file vengono letti solo nella pagina, non escono dal PC).
+6. Compare una tabella con un file per riga. Controllare che:
+   - la cronologia delle visualizzazioni di YouTube sia **"Video guardati su YouTube"**,
+     quella delle ricerche **"Ricerche su YouTube"**, "Le mie attività" → Ricerca sia
+     **"Ricerche Google (Le mie attività)"** e il file di Chrome **"Cronologia di
+     Chrome"**, ognuno con un numero di elementi e un periodo;
+   - "Le mie attività" → YouTube, se c'è, sia **"Attività YouTube (Le mie attività)"** con
+     la scritta **"Non importato: ..."** (i suoi video sono già negli altri file);
+   - le immagini e gli altri file siano **"non riconosciuto"**, senza numero.
+7. Cliccare **"Importa"**. Una barra mostra l'avanzamento; con molti anni di cronologia può
+   servire qualche minuto. Lasciare aperta la pagina.
+8. Alla fine compaiono **"Aggiunte: ... · aggiornate: ... · saltate: ..."**, i motivi delle
+   saltate e **"Periodo coperto: dal ... al ..."**. Il periodo deve arrivare indietro fino
+   ai video più vecchi della propria cronologia di YouTube.
+9. Cliccare ancora **"Scegli la cartella Takeout"**, scegliere la stessa cartella e poi
+   **"Importa"**: questa volta deve comparire **"Aggiunte: 0 · aggiornate: 0"**. Importare
+   due volte gli stessi file non crea doppioni.
+
+**Vedere il passato**
+
+10. Nella barra in alto cliccare **"Settimana / Mese"**, poi **"Mese"**. Nel menu **"Vai al
+    mese…"** scegliere un mese di circa un anno fa. Devono comparire i video di YouTube di
+    quel mese. Il loro tempo è stimato (Takeout dice quando si è aperto un video, non
+    quanto lo si è guardato): togliendo la spunta **"includi stime"** spariscono. I siti
+    visitati compaiono solo nei mesi coperti dalla cronologia di Chrome (gli ultimi 3 mesi
+    circa).
+11. Nella barra in alto cliccare **"Esplora"**. Pensare a un video guardato molto tempo fa e
+    scrivere una parola del titolo nella casella **"Cerca"**; in **"Periodo"** lasciare
+    **"Sempre"** e in **"Tipo"** scegliere **"Video"**. Il video deve comparire con la sua
+    data e l'ora esatta, e in **"Dispositivo"** come **"Sconosciuto"** (Takeout non dice
+    se era il PC o il telefono).
+12. Se un file non viene riconosciuto, se un periodo sembra sbagliato o se un video vecchio
+    non si trova, annotare il nome del file o del video cercato e mandarlo a chi sviluppa
+    l'estensione (senza mandare i file di Takeout: contengono dati personali).
