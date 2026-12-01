@@ -1,9 +1,10 @@
-# Diario Attività
+# Activity Diary
 
 A Chrome extension (Manifest V3) that records, **locally**, how time online is spent on
 the PC and the phone, with YouTube in detail. It shows the data in a dashboard and writes a
 daily journal that an LLM can read. Nothing leaves the browser: there is no server, no
-account and no build step. The full specification, in Italian, is
+account and no build step. Its interface is in Italian, where it is called "Diario
+Attività", the name Chrome shows for it. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
 Status: the base version of the spec (milestones M0 to M8) is built. The service worker
@@ -44,7 +45,8 @@ imported (see "History backfill"), and so is a Google Takeout export the owner c
 
 1. Open `chrome://extensions` in Chrome (or another Chromium-based browser).
 2. Turn on **Developer mode** (top right).
-3. Click **Load unpacked** and select the `diario-attivita` folder (the repository root).
+3. Click **Load unpacked** and select the repository root (the folder that holds
+   `manifest.json`).
 4. After changing any file, click the reload icon on the extension's card.
 
 The extension loads from the folder as it is: there is nothing to build.
