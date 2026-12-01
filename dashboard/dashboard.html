@@ -53,6 +53,7 @@
         <div class="stat">
           <span class="stat-label">Minuti YouTube guardati</span>
           <span class="stat-value" id="stat-youtube">–</span>
+          <span class="stat-note muted" id="stat-youtube-estimated" hidden></span>
         </div>
         <div class="stat">
           <span class="stat-label">Numero di video</span>
@@ -62,7 +63,7 @@
 
       <section class="card" aria-labelledby="timeline-title">
         <h3 id="timeline-title">Le 24 ore</h3>
-        <p class="muted section-hint estimates-hint"><span class="hatch-swatch" aria-hidden="true"></span> Tratteggiato: tempo stimato (dati del telefono).</p>
+        <p class="muted section-hint estimates-hint"><span class="hatch-swatch" aria-hidden="true"></span> Tratteggiato: tempo stimato (telefono e dati passati importati).</p>
         <div class="timeline" id="timeline">
           <span class="lane-label">PC</span>
           <div class="lane-track" data-lane="pc"></div>
@@ -184,6 +185,7 @@
         <div class="stat">
           <span class="stat-label">Tempo totale</span>
           <span class="stat-value" id="period-stat-total">–</span>
+          <span class="stat-note muted" id="period-stat-estimated" hidden></span>
         </div>
         <div class="stat">
           <span class="stat-label" id="period-stat-devices-label">PC / telefono</span>
@@ -192,6 +194,7 @@
         <div class="stat">
           <span class="stat-label">Minuti YouTube guardati</span>
           <span class="stat-value" id="period-stat-youtube">–</span>
+          <span class="stat-note muted" id="period-stat-youtube-estimated" hidden></span>
         </div>
         <div class="stat">
           <span class="stat-label">YouTube in sottofondo</span>
@@ -201,7 +204,7 @@
 
       <section class="card" aria-labelledby="period-categories-title">
         <h3 id="period-categories-title">Tempo per giorno e categoria</h3>
-        <p class="muted section-hint estimates-hint"><span class="hatch-swatch" aria-hidden="true"></span> Tratteggiato: tempo stimato (dati del telefono).</p>
+        <p class="muted section-hint estimates-hint"><span class="hatch-swatch" aria-hidden="true"></span> Tratteggiato: tempo stimato (telefono e dati passati importati).</p>
         <div class="chart-box period-chart-box" id="period-category-chart-box">
           <canvas id="period-category-chart" aria-label="Tempo per giorno e categoria" role="img"></canvas>
         </div>
@@ -231,6 +234,7 @@
           <div>
             <span class="muted">Guardati: </span>
             <strong id="period-yt-watched">0 min</strong>
+            <span class="muted" id="period-yt-estimated" hidden></span>
           </div>
           <div>
             <span class="muted">Confronto: </span>
@@ -408,6 +412,14 @@
         <p class="muted section-hint">Domini e canali non classificati, ordinati per tempo totale. Un clic su una categoria crea la correzione per tutto il dominio o il canale.</p>
         <ul class="queue-list" id="unclassified-queue"></ul>
         <p class="empty" id="queue-empty" hidden>Nessun dominio o canale da classificare.</p>
+      </section>
+
+      <section class="card" aria-labelledby="channel-queue-title">
+        <h3 id="channel-queue-title">Canali YouTube da controllare</h3>
+        <p class="muted section-hint">Canali che hanno una categoria solo perché sono su YouTube o per una parola del titolo: un canale di lezioni finisce così in "intrattenimento". La categoria attuale è evidenziata; un clic su una categoria, anche quella attuale, la fissa per tutti i video del canale, passati e futuri, e il canale esce dall'elenco.</p>
+        <ul class="queue-list" id="channel-queue"></ul>
+        <p class="muted section-hint" id="channel-queue-more" hidden></p>
+        <p class="empty" id="channel-queue-empty" hidden>Nessun canale da controllare.</p>
       </section>
 
       <div class="cards">

@@ -36,6 +36,7 @@ import {
   exactDaySummary,
   daySummaries,
   estimatedTotal,
+  estimatedPart,
   splitCategoryBars,
   splitCategoryStack,
 } from './estimates-model.js';
@@ -102,6 +103,7 @@ import {
   sortOverrides,
   sortRules,
   unclassifiedQueue,
+  channelReviewQueue,
   validateNewCategory,
   validateRuleInput,
 } from './categories-model.js';
@@ -311,20 +313,26 @@ function loadDay(day) {
   });
 }
 
-function renderStats(summary, estimatedSec) {
+/** Shows "di cui stimati …" in the note `id`, or hides it when nothing is estimated. */
+function renderEstimatedNote(id, estimatedSec) {
+  const note = byId(id);
+  note.hidden = !(estimatedSec > 0);
+  note.textContent = estimatedSec > 0 ? `di cui stimati ${formatDuration(estimatedSec)}` : '';
+  note.dataset.sec = String(estimatedSec);
+}
+
+function renderStats(summary, estimatedSec, youtubeEstimatedSec = 0) {
   const stats = todayStats(summary);
   const total = byId('stat-total');
   total.textContent = stats.total.text;
   total.dataset.sec = String(stats.total.sec);
-  const estimated = byId('stat-estimated');
-  estimated.hidden = !(estimatedSec > 0);
-  estimated.textContent = estimatedSec > 0 ? `di cui stimati ${formatDuration(estimatedSec)}` : '';
-  estimated.dataset.sec = String(estimatedSec);
+  renderEstimatedNote('stat-estimated', estimatedSec);
   const devices = byId('stat-devices');
   renderDevicesValue(devices, byId('stat-devices-label'), summary?.byDevice);
   const youtube = byId('stat-youtube');
   youtube.textContent = stats.youtube.text;
   youtube.dataset.minutes = String(stats.youtube.minutes);
+  renderEstimatedNote('stat-youtube-estimated', youtubeEstimatedSec);
   const videos = byId('stat-videos');
   videos.textContent = stats.videos.text;
   videos.dataset.count = String(stats.videos.count);
@@ -688,7 +696,11 @@ async function renderToday() {
       month: 'long',
       year: 'numeric',
     });
-    renderStats(summary, includeEstimates ? estimatedTotal(fullSummary, exact) : 0);
+    renderStats(
+      summary,
+      includeEstimates ? estimatedTotal(fullSummary, exact) : 0,
+      includeEstimates ? estimatedPart(fullSummary?.youtube?.watchedSec, exact?.youtube?.watchedSec) : 0,
+    );
     renderTimeline(day, sessions, colorMap);
     renderCategoryChart(summary, exact, colorMap);
     renderRankings(day, summary, sessions);
@@ -828,15 +840,17 @@ function renderPeriodControls(period, today) {
   byId('period-current').disabled = period.days.includes(today);
 }
 
-function renderPeriodStats(totals) {
+function renderPeriodStats(totals, estimated) {
   const total = byId('period-stat-total');
   total.textContent = formatDuration(totals.totalSec);
   total.dataset.sec = String(totals.totalSec);
+  renderEstimatedNote('period-stat-estimated', estimated.totalSec);
   renderDevicesValue(byId('period-stat-devices'), byId('period-stat-devices-label'), totals.byDevice);
   const ytMinutes = Math.round(totals.youtube.watchedSec / 60);
   const yt = byId('period-stat-youtube');
   yt.textContent = `${ytMinutes} min`;
   yt.dataset.minutes = String(ytMinutes);
+  renderEstimatedNote('period-stat-youtube-estimated', estimated.youtubeSec);
   const bgMinutes = Math.round(totals.youtube.backgroundSec / 60);
   const bg = byId('period-stat-yt-bg');
   bg.textContent = `${bgMinutes} min`;
@@ -1031,7 +1045,7 @@ function renderPeriodYtHourChart(period, compared, sessions) {
   periodYtHourChart.update();
 }
 
-function renderPeriodYoutube(period, compared, currentTotals, previousTotals, periodTotalsAll, summaries, sessions, today) {
+function renderPeriodYoutube(period, compared, currentTotals, previousTotals, periodTotalsAll, summaries, sessions, today, estimatedSec = 0) {
   const watchedSec = periodTotalsAll.youtube.watchedSec;
   const watchedMin = Math.round(watchedSec / 60);
   const watched = byId('period-yt-watched');
@@ -1039,6 +1053,9 @@ function renderPeriodYoutube(period, compared, currentTotals, previousTotals, pe
   watched.title = formatDuration(watchedSec);
   watched.dataset.minutes = String(watchedMin);
   watched.dataset.sec = String(watchedSec);
+  renderEstimatedNote('period-yt-estimated', estimatedSec);
+  const note = byId('period-yt-estimated');
+  if (!note.hidden) note.textContent = `(${note.textContent})`;
 
   const ytDiff = currentTotals.youtube.watchedSec - previousTotals.youtube.watchedSec;
   const change = byId('period-yt-change');
@@ -1075,7 +1092,15 @@ async function renderPeriod() {
     const currentComparedTotals = periodTotals(compared.current, summaries);
     const previousComparedTotals = periodTotals(compared.previous, summaries);
 
-    renderPeriodStats(periodTotalsAll);
+    const exactTotalsAll = periodTotals(elapsedDays(period.days, today), exact);
+    const estimated = includeEstimates
+      ? {
+          totalSec: estimatedPart(periodTotalsAll.totalSec, exactTotalsAll.totalSec),
+          youtubeSec: estimatedPart(periodTotalsAll.youtube.watchedSec, exactTotalsAll.youtube.watchedSec),
+        }
+      : { totalSec: 0, youtubeSec: 0 };
+
+    renderPeriodStats(periodTotalsAll, estimated);
     renderPeriodCategoryChart(period, summaries, exact, colorMap);
     renderPeriodComparison(period, compared, currentComparedTotals, previousComparedTotals);
     renderHeatmap(period, summaries);
@@ -1088,6 +1113,7 @@ async function renderPeriod() {
       summaries,
       sessions,
       today,
+      estimated.youtubeSec,
     );
     status.textContent = updatedStatusText();
   } catch (error) {
@@ -1176,9 +1202,9 @@ function loadCategoriesData() {
   });
 }
 
-function renderQueue(queue, assignable) {
-  const list = byId('unclassified-queue');
-  const empty = byId('queue-empty');
+function renderQueue(queue, assignable, listId = 'unclassified-queue', emptyId = 'queue-empty') {
+  const list = byId(listId);
+  const empty = byId(emptyId);
   empty.hidden = queue.length > 0;
   list.hidden = queue.length === 0;
   if (queue.length === 0) {
@@ -1211,6 +1237,10 @@ function renderQueue(queue, assignable) {
         btn.dataset.key = item.overrideKey;
         btn.dataset.category = cat.name;
         btn.dataset.label = item.value;
+        if (item.category === cat.name) {
+          btn.classList.add('is-current');
+          btn.setAttribute('aria-current', 'true');
+        }
         const swatch = element('span', { className: 'swatch' });
         swatch.style.background = cat.color;
         btn.append(swatch, cat.name);
@@ -1417,8 +1447,15 @@ async function renderCategories({ preserveRuleEdit = false } = {}) {
     colorMapSnapshot = buildColorMap(categoriesSnapshot);
     const assignable = assignableCategories(categoriesSnapshot);
     const queue = unclassifiedQueue(sessions, overrides);
+    const channels = channelReviewQueue(sessions, overrides, rules);
 
     renderQueue(queue, assignable);
+    renderQueue(channels.items, assignable, 'channel-queue', 'channel-queue-empty');
+    const more = byId('channel-queue-more');
+    more.hidden = channels.total <= channels.items.length;
+    more.textContent = more.hidden
+      ? ''
+      : `Mostrati i ${channels.items.length} canali con più tempo su ${channels.total}: gli altri compaiono man mano che li controlli.`;
     renderCategoryColors(categoriesSnapshot);
     renderOverrides(overrides, categoriesSnapshot, colorMapSnapshot);
     if (!preserveRuleEdit || editingRuleId === null) {
@@ -1464,7 +1501,7 @@ function schedulePostReclassifyRefresh(view = 'categorie', refresh = refreshCate
   reclassifyPollTimer = setTimeout(check, 150);
 }
 
-byId('unclassified-queue').addEventListener('click', async (event) => {
+async function onQueueClick(event) {
   const btn = event.target.closest('button[data-action="classify"]');
   if (!btn) return;
   const { key, category, label } = btn.dataset;
@@ -1472,7 +1509,10 @@ byId('unclassified-queue').addEventListener('click', async (event) => {
   await refreshCategories();
   schedulePostReclassifyRefresh();
   byId('categories-status').textContent = `Classificato "${label}" come ${category}`;
-});
+}
+
+byId('unclassified-queue').addEventListener('click', onQueueClick);
+byId('channel-queue').addEventListener('click', onQueueClick);
 
 byId('category-colors').addEventListener('change', async (event) => {
   const input = event.target.closest('input[data-action="category-color"]');

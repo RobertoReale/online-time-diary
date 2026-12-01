@@ -215,7 +215,9 @@ tests/
     popup.spec.js          today's three numbers, pause buttons ("1 ora", "Fino a domani", "Riprendi"),
                            "II" badge, "Apri dashboard"
     classifier.spec.js     default rules seeded on install; service worker classifies recorded sessions against rules and overrides
-    categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours
+    categories.spec.js     "Categorie" view: one-click queue classification, rules editing, category colours,
+                           the channels to review; estimated videos count as watched in "Oggi"
+    summary-upgrade.spec.js  a summary stored by version 1 is recomputed at the next start
     explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
     journal.spec.js        the 00:05 alarm; the start-up catch-up builds two seeded past days; "Diario"
@@ -689,9 +691,15 @@ once that run has lasted 24 hours. `diarioDebug.ytHistorySync()` runs a read at 
   11:10 adds 600 s to hour 10 and 600 s to hour 11). `topDomains` and
   `youtube.topChannels` list at most 20 entries, largest first.
 - The `youtube` block measures the video sessions on their own, overlap included:
-  `watchedSec` adds up their `yt.watchedSec`, `backgroundSec` the length of those with
+  `watchedSec` adds up their `yt.watchedSec` or, for an estimated session nobody measured
+  (the phone's videos, the past from Takeout or the Chrome history), its estimated length
+  (`videoWatchedSec`); `backgroundSec` the length of those with
   `mode: 'background_audio'`, `videos` and `shorts` count distinct video ids (non-Shorts,
   Shorts), `topChannels` ranks channels by `watchedSec`.
+- `SUMMARY_VERSION` (2) names the way summaries are computed. At start-up the service
+  worker recomputes, once, the stored summaries of the days holding an estimated video when
+  `meta.summaryVersion` is older (version 1 counted those videos as 0 minutes), then stores
+  the version; a day whose sessions the retention deleted keeps its summary.
 - `firstActivity` and `lastActivity` are the local `HH:MM` of the first start and the last
   end, null on a day without sessions. Each value is rounded to the second on its own.
 
@@ -825,7 +833,8 @@ keep them apart (pure `dashboard/estimates-model.js`, spec B3b):
 
 - they are drawn hatched: their timeline blocks, and their share of the bars by category
   and of the stacked daily bars, stacked after the measured time of the same category.
-  Under "Tempo totale" of "Oggi", "di cui stimati …" says how much of it is estimated;
+  Under "Tempo totale" and "Minuti YouTube guardati" of both views, and next to "Guardati"
+  of "YouTube nel periodo", "di cui stimati …" says how much of it is estimated;
 - the switch "includi stime" (on by default) is one setting for both views, remembered in
   the page's `localStorage`. Off, every number, chart and list of the two views comes from
   the measured sessions only: each day's summary is recomputed with `computeDaySummary`
@@ -879,7 +888,12 @@ deletion, a retention that removes sessions included, first asks in a confirmati
 "Categorie" (pure `dashboard/categories-model.js`) lists unclassified domains and YouTube
 channels sorted by total time ("Da classificare"): clicking any category saves an override
 in `overrides` and triggers background reclassification across stored sessions and daily
-summaries. It also lets the user manage manual overrides, add/edit/delete classification
+summaries. "Canali YouTube da controllare" (`channelReviewQueue`) lists the channels whose
+videos took their category from a general rule (YouTube's domain, a title keyword), so a
+channel of lessons is not left in "intrattenimento" unnoticed: the first 50 by time, with
+their current category marked; a click on any category, the current one included, saves a
+channel override and the channel leaves the list, as it does once a "Canale YouTube" rule
+matches it. It also lets the user manage manual overrides, add/edit/delete classification
 rules and their priorities, add custom categories, and customize category colours (saved in
 `meta.categories` and shared across the dashboard views).
 

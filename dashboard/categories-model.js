@@ -3,7 +3,7 @@
 // indexedDB, document or network (PLAN.md section 1, "Pure logic is separate from chrome.*").
 
 import { CATEGORIES, OTHER_CATEGORY_COLOR, categoryColor } from '../shared/categories.js';
-import { DEFAULT_CATEGORY, overrideKey } from '../background/classifier.js';
+import { DEFAULT_CATEGORY, classify, overrideKey } from '../background/classifier.js';
 import { domainOf, normalizeUrl } from '../shared/utils.js';
 
 /** Key in `meta` storing user-defined categories and custom category colours. */
@@ -261,6 +261,75 @@ export function unclassifiedQueue(sessions = [], overrides = []) {
         (a.value < b.value ? -1 : a.value > b.value ? 1 : 0) ||
         (a.kind < b.kind ? -1 : 1),
     );
+}
+
+/**
+ * The YouTube channels still to review: the channels whose videos took their category from
+ * a general rule (YouTube's domain, a title keyword) and not from a choice about the
+ * channel, so a channel of lessons counts as "intrattenimento" because it is on YouTube.
+ * A channel leaves the list once it has a channel correction (`overrides`) or a matching
+ * "Canale YouTube" rule (`rules`). Unclassified channels are in unclassifiedQueue instead.
+ * Returns `{ items, total }`: `total` channels, the first `limit` of them in `items` as
+ * `[{ kind: 'channel', value, overrideKey, totalSec, sessionCount, sampleTitle, category }]`,
+ * longest first; `category` is the one most of the channel's time has now.
+ */
+export function channelReviewQueue(sessions = [], overrides = [], rules = [], limit = 50) {
+  const matchers = buildOverrideMatchers(overrides);
+  const channelRules = (rules ?? []).filter((rule) => rule?.type === 'ytChannel');
+  const ruled = new Map();
+  const groups = new Map();
+
+  for (const s of sessions ?? []) {
+    if (!s || typeof s !== 'object') continue;
+    const rawChannel = typeof s.yt?.channel === 'string' ? s.yt.channel.trim() : '';
+    if (!rawChannel) continue;
+    const category = s.category || DEFAULT_CATEGORY;
+    if (category === DEFAULT_CATEGORY || s.categorySource === 'override') continue;
+    const sec = sessionSeconds(s);
+    if (sec <= 0) continue;
+    const domain = normalizeDomain(s.domain) || normalizeDomain(domainOf(s.url ?? ''));
+    if (hasAssignedOverride(s, domain, matchers)) continue;
+
+    const groupKey = rawChannel.toLowerCase();
+    if (!ruled.has(groupKey)) {
+      ruled.set(groupKey, channelRules.length > 0 && classify(s, channelRules, []).categorySource === 'rule');
+    }
+    if (ruled.get(groupKey)) continue;
+
+    const start = Number.isFinite(s.start) ? s.start : 0;
+    const title = typeof s.title === 'string' ? s.title.trim() : '';
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { value: rawChannel, totalSec: 0, sessionCount: 0, lastStart: -Infinity, sampleTitle: '', byCategory: new Map() };
+      groups.set(groupKey, group);
+    }
+    group.totalSec += sec;
+    group.sessionCount += 1;
+    group.byCategory.set(category, (group.byCategory.get(category) ?? 0) + sec);
+    if (start >= group.lastStart) {
+      group.lastStart = start;
+      group.value = rawChannel;
+      if (title) group.sampleTitle = title;
+    }
+  }
+
+  const all = [...groups.values()]
+    .map((group) => ({
+      kind: 'channel',
+      value: group.value,
+      overrideKey: overrideKey('channel', group.value),
+      totalSec: Math.round(group.totalSec),
+      sessionCount: group.sessionCount,
+      sampleTitle: group.sampleTitle,
+      category: [...group.byCategory].sort(([ca, a], [cb, b]) => b - a || (ca < cb ? -1 : 1))[0][0],
+    }))
+    .sort(
+      (a, b) =>
+        b.totalSec - a.totalSec ||
+        b.sessionCount - a.sessionCount ||
+        (a.value < b.value ? -1 : a.value > b.value ? 1 : 0),
+    );
+  return { items: all.slice(0, limit), total: all.length };
 }
 
 /** Human-readable Italian label for a rule `type`. */

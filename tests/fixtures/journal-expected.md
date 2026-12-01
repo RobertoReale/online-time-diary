@@ -1,7 +1,7 @@
 # Diario 2026-11-29 (domenica)
 Totale online: 2 h 23 min · PC 1 h 48 · telefono ~0 h 35 (stimato)
 Per categoria: lavoro 0 h 52 · studio 0 h 32 · social 0 h 25 · sviluppo e tecnologia 0 h 24 · intrattenimento 0 h 10
-YouTube: 2 video, 22 min guardati
+YouTube: 2 video, 32 min guardati (di cui ~10 min stimati)
 
 ## Timeline
 - 09:12–10:05 · PC · lavoro · github.com (52 min)

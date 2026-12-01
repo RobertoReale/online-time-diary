@@ -6,6 +6,9 @@ import {
   DATA_CHANGED_INTERVAL_MS,
   DATA_CHANGED_KEY,
   computeDaySummary,
+  videoWatchedSec,
+  SUMMARY_VERSION,
+  SUMMARY_VERSION_KEY,
   createDataChangedNotifier,
 } from '../background/summary.js';
 import { createFakeChrome } from './helpers/fake-chrome.js';
@@ -297,4 +300,31 @@ test('a failed send does not stop later messages', async () => {
   fail = false;
   now = at(10, 0, 6);
   assert.equal(await notify([DAY]), true);
+});
+
+test('videoWatchedSec: the measured playback, else the length of an estimated session, else 0', () => {
+  assert.equal(videoWatchedSec(video(at(10, 0), at(10, 10), { watchedSec: 420 })), 420);
+  const phone = video(at(11, 0), at(11, 12), { watchedSec: null }, { device: 'phone', source: 'yt_account', estimated: true });
+  assert.equal(videoWatchedSec(phone), 720);
+  assert.equal(videoWatchedSec(video(at(12, 0), at(12, 5), { watchedSec: null })), 0, 'a measured session without playback');
+  assert.equal(videoWatchedSec(video(at(12, 0), at(12, 5), { watchedSec: 0 }, { estimated: true })), 0, 'a measure wins');
+  assert.equal(videoWatchedSec(null), 0);
+});
+
+test('computeDaySummary: an estimated video counts its length in watchedSec and in its channel', () => {
+  const summary = computeDaySummary(DAY, [
+    video(at(9, 0), at(9, 10), { videoId: 'pc1', channel: 'Channel A', watchedSec: 300 }),
+    video(at(20, 0), at(20, 20), { videoId: 'old1', channel: 'Channel B', watchedSec: null }, {
+      device: 'unknown',
+      source: 'takeout',
+      estimated: true,
+    }),
+  ]);
+  assert.equal(summary.youtube.watchedSec, 300 + 1200);
+  assert.deepEqual(summary.youtube.topChannels, [
+    { channel: 'Channel B', sec: 1200 },
+    { channel: 'Channel A', sec: 300 },
+  ]);
+  assert.equal(SUMMARY_VERSION, 2);
+  assert.equal(SUMMARY_VERSION_KEY, 'summaryVersion');
 });

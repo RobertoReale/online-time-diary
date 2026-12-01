@@ -207,7 +207,7 @@ test('buildJournal: a video known only to its day is marked and listed last', ()
     '- 15:00–15:30 · PC · studio · a.it (30 min)\n' +
       '- ora non nota · telefono · YouTube Shorts · "Uno Short" (durata non misurata)',
   );
-  assert.match(journal, /^YouTube: 1 video \(1 Short\), 0 min guardati$/m);
+  assert.match(journal, /^YouTube: 1 video \(1 Short\), 1 min guardati \(di cui ~1 min stimati\)$/m);
   assert.match(journal, /^Totale online: 31 min · PC 0 h 30 · telefono ~0 h 01 \(stimato\)$/m);
 });
 

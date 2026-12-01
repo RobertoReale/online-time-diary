@@ -2,6 +2,7 @@
 // day's sessions. Pure: no chrome.*, indexedDB or document, so node --test can check it
 // (PLAN.md section 1, "Pure logic is separate from chrome.*"); dashboard.js draws it.
 
+import { videoWatchedSec } from '../background/summary.js';
 import { TOP_SHOWN, daySessions, dayBounds, formatClock, deviceOf, deviceLabel } from './today-model.js';
 
 const BACKGROUND_MODE = 'background_audio';
@@ -17,8 +18,8 @@ export const YOUTUBE_COLUMNS = Object.freeze([
   { key: 'total', label: 'Totale' },
 ]);
 
-function watchedOf(yt) {
-  return Number.isFinite(yt?.watchedSec) && yt.watchedSec > 0 ? yt.watchedSec : 0;
+function watchedOf(session) {
+  return videoWatchedSec(session);
 }
 
 /** The video sessions of `day` (those with a `yt.videoId`), in time order. */
@@ -56,7 +57,7 @@ export function youtubeByDevice(day, sessions) {
   for (const s of videoSessions(day, sessions)) {
     const targets = [counts.total, counts[deviceOf(s)]];
     for (const target of targets) {
-      target.watchedSec += watchedOf(s.yt);
+      target.watchedSec += watchedOf(s);
       if (s.mode === BACKGROUND_MODE) target.backgroundSec += (s.end - s.start) / 1000;
       (s.yt.isShort ? target.shorts : target.videos).add(s.yt.videoId);
     }
@@ -78,7 +79,7 @@ export function youtubeChannels(day, sessions, limit = TOP_SHOWN) {
   for (const s of videoSessions(day, sessions)) {
     if (!s.yt.channel) continue;
     const entry = byChannel.get(s.yt.channel) ?? { channel: s.yt.channel, watchedSec: 0, ids: new Set() };
-    entry.watchedSec += watchedOf(s.yt);
+    entry.watchedSec += watchedOf(s);
     entry.ids.add(s.yt.videoId);
     byChannel.set(s.yt.channel, entry);
   }
@@ -107,7 +108,7 @@ export function longestVideos(day, sessions, limit = TOP_SHOWN) {
       videoDurationSec: null,
       watchedSec: 0,
     };
-    entry.watchedSec += watchedOf(yt);
+    entry.watchedSec += watchedOf(s);
     if (s.title) entry.title = s.title;
     if (yt.channel) entry.channel = yt.channel;
     if (Number.isFinite(yt.videoDurationSec) && yt.videoDurationSec > 0) entry.videoDurationSec = yt.videoDurationSec;
@@ -133,7 +134,7 @@ export function watchedByHour(day, sessions) {
   const hourStart = (hour) => new Date(y, m - 1, d, hour).getTime();
   const seconds = new Array(24).fill(0);
   for (const s of videoSessions(day, sessions)) {
-    const watched = watchedOf(s.yt);
+    const watched = watchedOf(s);
     const from = Math.max(s.start, dayStart);
     const to = Math.min(s.end, dayEnd);
     if (watched === 0 || to <= from) continue;

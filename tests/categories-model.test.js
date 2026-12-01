@@ -13,6 +13,7 @@ import {
   sortOverrides,
   sortRules,
   unclassifiedQueue,
+  channelReviewQueue,
   validateNewCategory,
   validateRuleInput,
 } from '../dashboard/categories-model.js';
@@ -209,4 +210,55 @@ test('parseOverrideEntry and sortOverrides format domain, channel and url overri
     sorted.map((o) => o.kind),
     ['channel', 'domain', 'url'],
   );
+});
+
+function channelVideo(id, channel, minutes, fields = {}) {
+  const start = new Date(2026, 10, 29, 10, 0).getTime() + Number(id) * 3_600_000;
+  return makeSession({
+    id,
+    start,
+    end: start + minutes * 60_000,
+    durationSec: minutes * 60,
+    source: 'takeout',
+    estimated: true,
+    url: `https://www.youtube.com/watch?v=v${id}`,
+    domain: 'youtube.com',
+    title: `Video ${id}`,
+    category: 'intrattenimento',
+    categorySource: 'rule',
+    yt: { videoId: `v${id}`, channel, isShort: false, watchedSec: null },
+    ...fields,
+  });
+}
+
+test('channelReviewQueue lists the channels a general rule classified, longest first, with their category', () => {
+  const sessions = [
+    channelVideo('1', '3Blue1Brown', 20),
+    channelVideo('2', '3blue1brown', 15, { title: 'Lezione di analisi', category: 'studio' }),
+    channelVideo('3', 'Comedy Club', 10),
+    channelVideo('4', 'Decided', 50, { categorySource: 'override' }),
+    channelVideo('5', 'Corrected', 40),
+    channelVideo('6', 'By Rule', 30),
+    channelVideo('7', 'Unknown', 25, { category: DEFAULT_CATEGORY, categorySource: 'default' }),
+    makeSession({ id: '8', category: 'studio', categorySource: 'rule' }),
+  ];
+  const overrides = [{ key: overrideKey('channel', 'Corrected'), category: 'studio' }];
+  const rules = [{ id: 1, type: 'ytChannel', value: 'By Rule', category: 'studio', priority: 10 }];
+  const { items, total } = channelReviewQueue(sessions, overrides, rules);
+  assert.equal(total, 2);
+  assert.deepEqual(
+    items.map(({ value, totalSec, sessionCount, category, overrideKey: key, kind }) => ({ value, totalSec, sessionCount, category, key, kind })),
+    [
+      { value: '3blue1brown', totalSec: 2100, sessionCount: 2, category: 'intrattenimento', key: 'channel:3blue1brown', kind: 'channel' },
+      { value: 'Comedy Club', totalSec: 600, sessionCount: 1, category: 'intrattenimento', key: 'channel:Comedy Club', kind: 'channel' },
+    ],
+  );
+  assert.equal(items[0].sampleTitle, 'Lezione di analisi');
+});
+
+test('channelReviewQueue keeps the first `limit` channels and counts them all', () => {
+  const sessions = Array.from({ length: 5 }, (_, i) => channelVideo(String(i + 1), `Channel ${i + 1}`, i + 1));
+  const { items, total } = channelReviewQueue(sessions, [], [], 2);
+  assert.equal(total, 5);
+  assert.deepEqual(items.map((item) => item.value), ['Channel 5', 'Channel 4']);
 });

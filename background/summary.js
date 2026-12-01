@@ -14,7 +14,33 @@ export const DATA_CHANGED_INTERVAL_MS = 5000;
 /** Key, in chrome.storage.session, of the time the last `data-changed` message went out. */
 export const DATA_CHANGED_KEY = 'dataChangedSentAt';
 
+/**
+ * The version of the way summaries are computed. Version 2 counts the estimated length of
+ * a video nobody measured (see videoWatchedSec); the service worker recomputes the stored
+ * summaries of older versions once (`meta.summaryVersion`).
+ */
+export const SUMMARY_VERSION = 2;
+
+/** Key, in `meta`, of the version of the stored summaries. */
+export const SUMMARY_VERSION_KEY = 'summaryVersion';
+
 const BACKGROUND_MODE = 'background_audio';
+
+/**
+ * Seconds of a video session counted as watched: the playback the PC measured
+ * (`yt.watchedSec`), or, for an estimated session that has no measure (the phone's videos,
+ * the past imported from Takeout or the Chrome history), its estimated length. A measured
+ * session without playback counts 0. With "includi stime" off the views leave estimated
+ * sessions out, so they count only what was measured.
+ */
+export function videoWatchedSec(session) {
+  const watched = session?.yt?.watchedSec;
+  if (Number.isFinite(watched)) return Math.max(0, watched);
+  if (session?.estimated === true && Number.isFinite(session.start) && Number.isFinite(session.end)) {
+    return Math.max(0, (session.end - session.start) / 1000);
+  }
+  return 0;
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -101,7 +127,8 @@ function secondsOf(msByKey) {
  * front. So `totalSec`, `byCategory`, `byHour` and `topDomains` hold each moment once,
  * `totalSec` is the sum of `byDevice`, and `byHour` splits sessions at the hour boundaries.
  * The `youtube` block measures videos on their own: `watchedSec` adds up the playback time
- * of every video session, `backgroundSec` the full length of the background ones,
+ * of every video session (its estimated length when it is an unmeasured estimate, see
+ * videoWatchedSec), `backgroundSec` the full length of the background ones,
  * `videos` and `shorts` count distinct videos, `topChannels` ranks channels by playback.
  * `firstActivity` and `lastActivity` are local `HH:MM`, null on a day without sessions.
  * Every value in seconds is rounded on its own, so sums of rounded values may differ from
@@ -151,7 +178,7 @@ export function computeDaySummary(day, sessions) {
   for (const s of counted) {
     const yt = s.yt;
     if (!yt?.videoId) continue;
-    const watched = Number.isFinite(yt.watchedSec) ? yt.watchedSec : 0;
+    const watched = videoWatchedSec(s);
     watchedSec += watched;
     if (s.mode === BACKGROUND_MODE) backgroundMs += s.end - s.start;
     (yt.isShort ? shorts : videos).add(yt.videoId);

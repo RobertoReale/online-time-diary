@@ -270,3 +270,77 @@ test('editing rules (add, change, priority, delete) and category colours updates
 
   expect(errors).toEqual([]);
 });
+
+test('YouTube channels a general rule classified are listed to review, and estimated videos count as watched', async ({
+  context,
+  serviceWorker,
+  extensionId,
+}) => {
+  const now = new Date();
+  const at = (h, m) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m).getTime();
+  const day = localDay(at(0, 0));
+  const phoneVideo = (id, channel, start, end, title) => ({
+    id,
+    start,
+    end,
+    durationSec: Math.round((end - start) / 1000),
+    day,
+    device: 'phone',
+    source: 'yt_account',
+    url: `https://www.youtube.com/watch?v=${id}`,
+    domain: 'youtube.com',
+    title,
+    mode: 'foreground',
+    timePrecision: 'approx',
+    estimated: true,
+    category: 'intrattenimento',
+    categorySource: 'rule',
+    yt: { videoId: id, channel, channelUrl: null, isShort: false, videoDurationSec: null, watchedSec: null },
+    updatedAt: end,
+  });
+
+  await serviceWorker.evaluate(() => self.diarioDebug.clearAll());
+  await serviceWorker.evaluate(
+    (records) => self.diarioDebug.seed(records),
+    [
+      phoneVideo('lez00000001', 'Lezioni Uno', at(0, 10), at(0, 30), 'Derivate'),
+      phoneVideo('lez00000002', 'Lezioni Uno', at(0, 40), at(0, 50), 'Integrali'),
+      phoneVideo('sva00000001', 'Svago Due', at(1, 0), at(1, 5), 'Scherzi'),
+    ],
+  );
+
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+
+  // "Oggi": the 35 estimated minutes count as watched, and the note says they are estimated.
+  await page.goto(`chrome-extension://${extensionId}/dashboard/dashboard.html#oggi`);
+  await expect(page.locator('#stat-youtube')).toHaveText('35 min');
+  await expect(page.locator('#stat-youtube-estimated')).toHaveText('di cui stimati 35 min');
+
+  await page.goto(`chrome-extension://${extensionId}/dashboard/dashboard.html#categorie`);
+  const channels = page.locator('#channel-queue .queue-item .queue-target');
+  await expect(channels).toHaveText(['Lezioni Uno', 'Svago Due']);
+  await expect(
+    page.locator('#channel-queue .queue-item[data-value="Lezioni Uno"] button.is-current'),
+  ).toHaveAttribute('data-category', 'intrattenimento');
+  await expect(page.locator('#unclassified-queue .queue-item')).toHaveCount(0);
+
+  await page.locator('#channel-queue .queue-item[data-value="Lezioni Uno"] button[data-category="studio"]').click();
+  await expect(channels).toHaveText(['Svago Due']);
+  await expect
+    .poll(async () => {
+      const all = await serviceWorker.evaluate(() => self.diarioDebug.allSessions());
+      return all.filter((s) => s.yt?.channel === 'Lezioni Uno').map((s) => `${s.category}:${s.categorySource}`);
+    })
+    .toEqual(['studio:override', 'studio:override']);
+
+  // Confirming the current category is a choice too: the channel leaves the list.
+  await page.locator('#channel-queue .queue-item[data-value="Svago Due"] button[data-category="intrattenimento"]').click();
+  await expect(page.locator('#channel-queue-empty')).toBeVisible();
+
+  expect(errors).toEqual([]);
+});

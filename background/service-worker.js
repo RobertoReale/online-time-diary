@@ -25,7 +25,7 @@ import {
 } from './takeout-import.js';
 import { createYtHistorySync, pcVideoDayKeys } from './yt-history-sync.js';
 import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
-import { computeDaySummary, createDataChangedNotifier } from './summary.js';
+import { SUMMARY_VERSION, SUMMARY_VERSION_KEY, computeDaySummary, createDataChangedNotifier } from './summary.js';
 import { createJournalScheduler } from './journal-schedule.js';
 import { RETENTION_META_KEY, createRetention } from './retention.js';
 import { LAST_BACKUP_META_KEY, backupReminder } from './backup.js';
@@ -382,6 +382,38 @@ function takeoutEvents(message) {
 
 takeoutImport.resume().catch((error) => {
   console.error('Diario Attività: impossibile completare l\'importazione da Google Takeout.', error);
+});
+
+/** How many days the summary upgrade recomputes in one transaction. */
+const SUMMARY_UPGRADE_BLOCK = 50;
+
+/**
+ * Recomputes, once, the stored summaries an older SUMMARY_VERSION computed differently:
+ * version 2 counts the estimated length of unmeasured videos, so only the days holding an
+ * estimated video change. Days are taken from their sessions, so a day whose sessions the
+ * retention deleted keeps its summary. An interrupted run starts again at the next start.
+ */
+async function upgradeSummaries() {
+  const stored = await getMeta(SUMMARY_VERSION_KEY);
+  if (Number.isFinite(stored) && stored >= SUMMARY_VERSION) return;
+  const days = new Set();
+  await db.sessions
+    .where('yt.videoId')
+    .above('')
+    .each((session) => {
+      if (session.estimated === true && session.day) days.add(session.day);
+    });
+  const list = [...days].sort();
+  for (let i = 0; i < list.length; i += SUMMARY_UPGRADE_BLOCK) {
+    const block = list.slice(i, i + SUMMARY_UPGRADE_BLOCK);
+    await db.transaction('rw', db.sessions, db.summaries, () => refreshSummaries(block));
+  }
+  await setMeta(SUMMARY_VERSION_KEY, SUMMARY_VERSION);
+  if (list.length > 0) await announce(list);
+}
+
+upgradeSummaries().catch((error) => {
+  console.error('Diario Attività: impossibile aggiornare i riepiloghi.', error);
 });
 
 // The request function of mode 1 of the YouTube history read (spec B3b), which lets through

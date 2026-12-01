@@ -721,6 +721,11 @@ table.overrides-table select {
   margin-right: 0;
 }
 
+.cat-chip.is-current {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
 /* Category colours */
 
 .category-colors {
