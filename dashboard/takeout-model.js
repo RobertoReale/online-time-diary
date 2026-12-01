@@ -4,7 +4,7 @@
 // indexedDB or document, so node --test can check it; dashboard.js reads the files, talks
 // to the service worker and draws.
 
-import { readTakeoutFile } from '../shared/takeout.js';
+import { IMPORTED_KINDS, readTakeoutFile } from '../shared/takeout.js';
 
 /** Files larger than this are refused without being read (PLAN.md task M9.4). */
 export const MAX_TAKEOUT_FILE_BYTES = 300 * 1024 * 1024;
@@ -19,6 +19,14 @@ export const TAKEOUT_PART_SIZE = 20_000;
 export const HTML_EXPORT_MESSAGE = "File in formato HTML: rifai l'esportazione scegliendo il formato JSON";
 
 /**
+ * Shown for the YouTube activity log ("Le mie attività" → YouTube), which is not imported
+ * (IGNORED_REASONS of shared/takeout.js).
+ */
+export const YT_ACTIVITY_MESSAGE =
+  'Non importato: contiene anche "Mi piace", iscrizioni e condivisioni, che non si distinguono dai video guardati. ' +
+  'I video guardati e le ricerche si importano dalla cronologia di YouTube (cartella "YouTube e YouTube Music").';
+
+/**
  * The index page every Takeout archive holds next to the data, whatever format was chosen:
  * an HTML file that is not an HTML export, so it does not get HTML_EXPORT_MESSAGE.
  */
@@ -30,6 +38,7 @@ export const TAKEOUT_KIND_LABELS = Object.freeze({
   'yt-search': 'Ricerche su YouTube',
   'google-search': 'Ricerche Google (Le mie attività)',
   'chrome-history': 'Cronologia di Chrome',
+  'yt-activity': 'Attività YouTube (Le mie attività)',
   html: 'File HTML',
   'too-large': 'non letto',
   unknown: 'non riconosciuto',
@@ -95,7 +104,7 @@ export function isReadableName(name) {
 
 function row(name, kind, events, message) {
   const { from, to } = eventsRange(events);
-  const recognised = Object.hasOwn(TAKEOUT_KIND_LABELS, kind) && !['html', 'too-large', 'unknown'].includes(kind);
+  const recognised = IMPORTED_KINDS.includes(kind);
   return {
     name,
     kind,
@@ -131,6 +140,7 @@ export function fileRow(name, text) {
     if (String(name).split('/').pop().toLowerCase() === ARCHIVE_INDEX_NAME) return row(name, 'unknown', [], '');
     return row(name, 'html', [], HTML_EXPORT_MESSAGE);
   }
+  if (kind === 'yt-activity') return row(name, kind, [], YT_ACTIVITY_MESSAGE);
   return row(name, kind, events, '');
 }
 

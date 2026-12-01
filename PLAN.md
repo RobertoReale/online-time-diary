@@ -1094,4 +1094,4 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M9.2 Takeout file detection and parsers
 - [x] M9.3 Import engine: deduplication, durations, phone videos made exact
 - [x] M9.4 Importa dati passati in Impostazioni, and the unknown device in every view
-- [ ] M9.5 DECISION GATE: validate the import on the owner's real Takeout export
+- [x] M9.5 DECISION GATE: validate the import on the owner's real Takeout export

@@ -10,6 +10,7 @@ import {
   MAX_TAKEOUT_FILE_BYTES,
   SKIP_REASON_LABELS,
   TAKEOUT_PART_SIZE,
+  YT_ACTIVITY_MESSAGE,
   backfillView,
   eventParts,
   eventsRange,
@@ -84,6 +85,28 @@ test('fileRow: an unknown file is "non riconosciuto", an HTML export gets the me
   assert.equal(index.message, '');
 
   assert.equal(unreadRow('Takeout/YouTube/iscrizioni.csv').kindLabel, 'non riconosciuto');
+});
+
+test('fileRow: the YouTube activity log is listed with its reason and nothing to import (M9.5)', () => {
+  const record = (title, titleUrl, second) => ({
+    header: 'YouTube',
+    title,
+    titleUrl,
+    time: new Date(2026, 10, 20, 10, 0, second).toISOString(),
+  });
+  const log = [
+    ...[0, 1, 2, 3].map((i) => record(`Watched Invented ${i}`, `https://www.youtube.com/watch?v=vid0000000${i}`, i)),
+    ...[0, 1, 2].map((i) => record(`Liked Invented ${i}`, `https://www.youtube.com/watch?v=vid0000000${i}`, 10 + i)),
+    record('Searched for invented', 'https://www.youtube.com/results?search_query=invented', 20),
+  ];
+  const row = fileRow('Takeout/Le mie attività/YouTube/Le mie attività.json', JSON.stringify(log));
+  assert.equal(row.kind, 'yt-activity');
+  assert.equal(row.kindLabel, 'Attività YouTube (Le mie attività)');
+  assert.equal(row.recognised, false);
+  assert.equal(row.records, null);
+  assert.equal(row.message, YT_ACTIVITY_MESSAGE);
+  assert.match(YT_ACTIVITY_MESSAGE, /^Non importato: /);
+  assert.deepEqual(importableEvents([row]), []);
 });
 
 test('isReadableName: JSON and HTML by extension, any case', () => {
