@@ -165,6 +165,9 @@ shared/
   explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
   search.js            pure Everything-style search engine: in-memory index (unique videos + sessions),
                        boolean/wildcard/regex/field-operator parser, relevance ranking, facets, highlights, exports
+  theme.js, theme-init.js
+                       shared light/dark/system theme state (localStorage `diario.theme`), cross-tab sync,
+                       and synchronous `<head>` init script to prevent theme flashes on load
   privacy.js           pure privacy settings and applyPrivacy, the filter every session is written through
   takeout.js           pure Google Takeout parsers (M9.2): a file's kind from its content, its events;
                        readTakeoutFile (kind and events in one read, M9.4)
@@ -189,6 +192,7 @@ tests/
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
   search.test.js       unit tests and 20,000-session benchmark for shared/search.js (Everything-style search)
+  theme.test.js        unit tests for shared/theme.js (light/dark/system theme helpers)
   explore-model.test.js  unit tests for dashboard/explore-model.js
   estimates-model.test.js  unit tests for dashboard/estimates-model.js and the timeline's estimated flag
   settings-model.test.js  unit tests for dashboard/settings-model.js
@@ -241,6 +245,7 @@ tests/
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
     search.spec.js         "Archivio video": Everything-style search, 1,200-video virtual scrolling (no 500 cap),
                            unique vs all watches, sidebar facets, bulk recategorization, exports, popup quick search
+    theme.spec.js          light/dark/system theme toggle synced across Dashboard, Archivio video, and Popup
     journal.spec.js        the 00:05 alarm; the start-up catch-up builds two seeded past days; "Diario"
                            shows them, builds today's on request; "Copia per LLM"; .md and .json
                            exports; Esplora's "testo per LLM" export
@@ -991,7 +996,10 @@ day whenever the day changes) with:
 
 The page redraws when the service worker sends `{ type: 'data-changed', day }` for a
 shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
-system setting (`prefers-color-scheme`), the charts included. What the views show is
+system setting (`prefers-color-scheme`) by default, and can be overridden to **Chiaro**,
+**Scuro**, or **Automatico (segue il sistema)** from the topbar toggle (`☀ Chiaro` /
+`☾ Scuro`) or from "Impostazioni" → "Aspetto" (`shared/theme.js`, synced across Dashboard,
+"Archivio video", and Popup, Chart.js charts included). What the views show is
 computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
 `dashboard/period-model.js`, `dashboard/recap-model.js`, `dashboard/categories-model.js`,
 `dashboard/explore-model.js`, `dashboard/estimates-model.js`,

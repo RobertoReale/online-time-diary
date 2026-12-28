@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Diario Attività</title>
+  <script src="../shared/theme-init.js"></script>
   <link rel="stylesheet" href="dashboard.css">
   <!-- Chart.js as a classic script (global Chart); the module below runs after it. -->
   <script src="../lib/chart.umd.js"></script>
@@ -22,7 +23,10 @@
       <a href="#diario" data-view="diario">Diario</a>
       <a href="#impostazioni" data-view="impostazioni">Impostazioni</a>
     </nav>
-    <a href="search.html" class="topbar-search-link" id="nav-video-search">Archivio video</a>
+    <div class="topbar-actions">
+      <a href="search.html" class="topbar-search-link" id="nav-video-search">Archivio video</a>
+      <button type="button" class="btn topbar-theme-btn" id="theme-toggle" title="Cambia tema"></button>
+    </div>
   </header>
 
   <p class="backup-reminder" id="backup-reminder" role="status" hidden>
@@ -696,6 +700,21 @@
         <h2 id="impostazioni-title">Impostazioni</h2>
         <span id="settings-status" class="muted status" role="status"></span>
       </div>
+
+      <section class="card" aria-labelledby="appearance-title">
+        <h3 id="appearance-title">Aspetto</h3>
+        <p class="muted section-hint">Scegli se usare il tema chiaro, il tema scuro oppure seguire l'impostazione del sistema. Vale per dashboard, Archivio video e popup.</p>
+        <div class="data-row">
+          <label class="field">
+            <span>Tema</span>
+            <select id="theme-select" aria-label="Tema dell'interfaccia">
+              <option value="system">Automatico (segue il sistema)</option>
+              <option value="light">Chiaro</option>
+              <option value="dark">Scuro</option>
+            </select>
+          </label>
+        </div>
+      </section>
 
       <section class="card" aria-labelledby="sync-title">
         <h3 id="sync-title">Sincronizzazioni</h3>

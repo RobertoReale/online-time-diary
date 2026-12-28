@@ -9,6 +9,7 @@ import { concatJournals, llmText } from '../background/journal.js';
 import { RECLASSIFY_META_KEY } from '../background/classifier.js';
 import { computeDaySummary } from '../background/summary.js';
 import { localDay } from '../shared/utils.js';
+import { initPageTheme, themeButtonView } from '../shared/theme.js';
 import {
   TOP_SHOWN,
   formatDuration,
@@ -3084,9 +3085,8 @@ setInterval(() => {
   else if (currentView() === 'impostazioni') refreshSettings();
 }, SAFETY_REFRESH_MS);
 
-// The charts' text, grid and accent follow the light or dark scheme; the page itself does
-// it in CSS.
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+// Light, dark, or system theme: synced across Dashboard, Archivio video, and Popup.
+function updateChartsTheme() {
   if (hourChart) hourChart.data.datasets[0].backgroundColor = accentColor();
   if (periodYtHourChart) {
     periodYtHourChart.data.datasets[0].backgroundColor = accentColor();
@@ -3097,6 +3097,26 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
     applyChartTheme(chart);
     chart.update();
   }
+}
+
+const themeToggleBtn = byId('theme-toggle');
+const themeSelect = byId('theme-select');
+const themeController = initPageTheme({
+  onChange({ mode, prefersDark }) {
+    const view = themeButtonView(mode, prefersDark);
+    if (themeToggleBtn) {
+      themeToggleBtn.textContent = view.text;
+      themeToggleBtn.title = view.title;
+      themeToggleBtn.setAttribute('aria-label', view.title);
+    }
+    if (themeSelect && themeSelect.value !== mode) {
+      themeSelect.value = mode;
+    }
+    updateChartsTheme();
+  },
 });
+
+themeToggleBtn?.addEventListener('click', () => themeController.toggle());
+themeSelect?.addEventListener('change', () => themeController.setMode(themeSelect.value));
 
 showCurrentView();

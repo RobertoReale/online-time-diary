@@ -11,7 +11,10 @@ import {
   searchItems,
 } from '../shared/search.js';
 import { localDay } from '../shared/utils.js';
+import { initPageTheme } from '../shared/theme.js';
 import { activePause, pauseStatusText, pauseUntilFor, popupSummary } from './popup-model.js';
+
+initPageTheme();
 
 const POPUP_SEARCH_LIMIT = 20;
 

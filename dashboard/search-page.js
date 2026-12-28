@@ -22,6 +22,7 @@ import {
   searchItems,
 } from '../shared/search.js';
 import { localDay } from '../shared/utils.js';
+import { initPageTheme, themeButtonView } from '../shared/theme.js';
 import { assignableCategories, buildColorMap, resolveCategoryColor } from './categories-model.js';
 
 export const ROW_HEIGHT = 38;
@@ -215,8 +216,21 @@ export function createSearchPage(
   const syntaxToggleBtn = make('button', 'tool-btn', 'Sintassi (?)');
   syntaxToggleBtn.id = 'search-syntax-toggle';
   syntaxToggleBtn.type = 'button';
-  topbarTools.append(sidebarToggleBtn, syntaxToggleBtn);
+  const themeToggleBtn = make('button', 'tool-btn');
+  themeToggleBtn.id = 'theme-toggle';
+  themeToggleBtn.type = 'button';
+  topbarTools.append(sidebarToggleBtn, syntaxToggleBtn, themeToggleBtn);
   topbar.append(nav, topbarTools);
+
+  const themeController = initPageTheme({
+    onChange({ mode: themeMode, prefersDark }) {
+      const view = themeButtonView(themeMode, prefersDark);
+      themeToggleBtn.textContent = view.text;
+      themeToggleBtn.title = view.title;
+      themeToggleBtn.setAttribute('aria-label', view.title);
+    },
+  });
+  themeToggleBtn.addEventListener('click', () => themeController.toggle());
 
   // Command bar
   const commandBar = make('section', 'command-bar');

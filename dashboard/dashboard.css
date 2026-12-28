@@ -12,10 +12,31 @@
   --accent: #2f6fd6;
   --accent-soft: #e3ecfb;
   --bar-muted: #c2cad3;
+  --danger: #c93b3b;
+  --warning-text: #b5651d;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #111418;
+  --card: #1b1f24;
+  --text: #e6edf3;
+  --muted: #9aa5b1;
+  --border: #313840;
+  --track: #252b32;
+  --accent: #78a6ff;
+  --accent-soft: #1f2d44;
+  --bar-muted: #46505c;
+  --danger: #f47c7c;
+  --warning-text: #f0a35e;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #111418;
     --card: #1b1f24;
     --text: #e6edf3;
@@ -25,6 +46,8 @@
     --accent: #78a6ff;
     --accent-soft: #1f2d44;
     --bar-muted: #46505c;
+    --danger: #f47c7c;
+    --warning-text: #f0a35e;
   }
 }
 
@@ -101,8 +124,14 @@ h3 {
   font-weight: 600;
 }
 
-.topbar-search-link {
+.topbar-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.topbar-search-link {
   padding: 0.35rem 0.85rem;
   border-radius: 999px;
   border: 1px solid var(--accent);
@@ -116,6 +145,11 @@ h3 {
 
 .topbar-search-link:hover {
   filter: brightness(0.96);
+}
+
+.topbar-theme-btn {
+  border-radius: 999px;
+  padding: 0.32rem 0.72rem;
 }
 
 main {
@@ -631,13 +665,7 @@ table.heatmap td.heatmap-cell {
 }
 
 .btn-danger {
-  color: #c93b3b;
-}
-
-@media (prefers-color-scheme: dark) {
-  .btn-danger {
-    color: #f47c7c;
-  }
+  color: var(--danger);
 }
 
 .field {
@@ -694,14 +722,8 @@ table.overrides-table select {
 
 .form-error {
   margin: 0 0 0.75rem;
-  color: #c93b3b;
+  color: var(--danger);
   font-size: 0.85rem;
-}
-
-@media (prefers-color-scheme: dark) {
-  .form-error {
-    color: #f47c7c;
-  }
 }
 
 /* Unclassified queue */
@@ -1147,13 +1169,7 @@ table.explore-table a:hover {
 }
 
 .pause-state[data-paused='true'] {
-  color: #b5651d;
-}
-
-@media (prefers-color-scheme: dark) {
-  .pause-state[data-paused='true'] {
-    color: #f0a35e;
-  }
+  color: var(--warning-text);
 }
 
 .retention-text {

@@ -486,3 +486,7 @@ limite delle 500 righe di "Esplora" e con gli operatori avanzati in stile Everyt
 8. Cliccare l'icona dell'estensione nella barra di Chrome e scrivere una parola o
    `canale:...` nella casella **"Cerca tra tutti i video YouTube…"**: devono comparire i
    risultati istantanei con il link **"Vedi tutti ↗"** verso l'archivio completo.
+9. **Tema chiaro / scuro:** cliccare il pulsante **☀ Chiaro** / **☾ Scuro** in alto a
+   destra nella dashboard o in **Archivio video** per forzare il tema chiaro (o scuro)
+   anche se il sistema usa l'altro tema; la scelta si applica subito anche al popup e si
+   può riportare su **"Automatico (segue il sistema)"** da **Impostazioni → Aspetto**.
