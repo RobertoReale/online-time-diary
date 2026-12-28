@@ -7,7 +7,7 @@ import { computeDaySummary, DATA_CHANGED_KEY } from '../../background/summary.js
 import { localDay } from '../../shared/utils.js';
 import { todayStats, dayBounds } from '../../dashboard/today-model.js';
 
-const VIEW_NAMES = ['Oggi', 'Settimana / Mese', 'Esplora', 'Categorie', 'Diario', 'Impostazioni'];
+const VIEW_NAMES = ['Oggi', 'Settimana / Mese', 'Recap', 'Esplora', 'Categorie', 'Diario', 'Impostazioni'];
 
 /**
  * The view shows the current day, so the seeded day is today. A run that starts in the
@@ -351,6 +351,15 @@ test('the navigation bar has the six views and each one opens its own section', 
   await expect(page.locator('#period-category-empty')).toBeVisible();
   await expect(page.locator('#heatmap-empty')).toBeVisible();
   await expect(page.locator('#period-yt-hour-empty')).toBeVisible();
+
+  await links.filter({ hasText: 'Recap' }).click();
+  const recapView = page.locator('main > .view:visible');
+  await expect(recapView).toHaveCount(1);
+  await expect(recapView.locator('h2')).toHaveText('Recap');
+  await expect(page.locator('.views-nav a[aria-current="page"]')).toHaveText('Recap');
+  await expect(page.locator('#recap-monthly-empty')).toBeVisible();
+  await expect(page.locator('#recap-years-empty')).toBeVisible();
+  await expect(page.locator('#recap-months-empty')).toBeVisible();
 
   await links.filter({ hasText: 'Categorie' }).click();
   const categoriesView = page.locator('main > .view:visible');

@@ -28,14 +28,21 @@ imported (see "History backfill"), and so is a Google Takeout export the owner c
 ## Use
 
 - **The icon** opens the popup (`popup/popup.html`): today's total time, top category and
-  YouTube minutes, the pause buttons and "Apri dashboard". The icon's badge shows "II"
-  during a pause and "!" when a backup is due.
-- **The dashboard** (`dashboard/dashboard.html`) has six views. "Oggi" and "Settimana /
-  Mese" show the numbers and charts. "Esplora" searches and filters every session and
-  exports the results. "Categorie" holds the queue of unclassified sites, the rules and the
-  manual corrections. "Diario" shows the daily journals, copies them for an LLM and exports
-  them. "Impostazioni" holds the phone syncs, the import of past data, privacy, pause,
-  retention, backup and deletion (see "Dashboard").
+  YouTube minutes, the pause buttons, a lazy-loaded Everything-style quick search over all
+  watched YouTube videos, "Apri dashboard" and "Archivio video ↗". The icon's badge shows
+  "II" during a pause and "!" when a backup is due.
+- **The dashboard** (`dashboard/dashboard.html`) has seven views plus a dedicated
+  full-screen **Archivio video** page (`dashboard/search.html`). "Oggi" and "Settimana /
+  Mese" show the numbers and charts. "Recap" shows yearly and all-time totals, persistent
+  channels across months, and compact / per-month LLM exports. "Esplora" searches and
+  filters every session and exports the results. **Archivio video** (`dashboard/search.html`)
+  indexes every watched YouTube video (from Google Takeout, PC live tracking, phone sync,
+  and Chrome backfill) in memory with virtual scrolling (no 500-row cap), unique-video vs
+  all-watch modes, Everything-style query syntax, sidebar facets, bulk recategorization,
+  and exports. "Categorie" holds the queue of unclassified sites, the rules and the manual
+  corrections. "Diario" shows the daily journals, copies them for an LLM and exports them.
+  "Impostazioni" holds the phone syncs, the import of past data, privacy, pause, retention,
+  backup and deletion (see "Dashboard").
 - **The debug page** (`dashboard/debug.html`) lists the raw sessions (see "Debug page").
 - **Backups:** export one from "Impostazioni" → "Backup" at least once a week and keep the
   file outside the browser. Removing the extension or clearing the browser's data deletes
@@ -120,11 +127,11 @@ content/
   youtube.js           YouTube content script: video id, metadata, mode, watch counter, heartbeats
 dashboard/
   dashboard.html, dashboard.js, dashboard.css
-                       dashboard: navigation between the six views, "Oggi", "Settimana / Mese", "Esplora",
-                       "Categorie", "Diario" and "Impostazioni" ("Sincronizzazioni", "Importa dati
-                       passati", "Privacy", "Pausa", "Conservazione", "Backup", "Cancellazione dei
-                       dati" and the confirmation dialog); the backup reminder line under the
-                       navigation bar
+                       dashboard: navigation between the seven views ("Oggi", "Settimana / Mese", "Recap",
+                       "Esplora", "Categorie", "Diario", "Impostazioni") plus the "Archivio video" link to
+                       search.html; "Impostazioni" holds "Sincronizzazioni", "Importa dati passati",
+                       "Privacy", "Pausa", "Conservazione", "Backup", "Cancellazione dei dati" and the
+                       confirmation dialog; the backup reminder line under the navigation bar
   today-model.js       pure: what "Oggi" shows (four numbers, timeline lanes and blocks, bars, rankings,
                        list); the device labels "PC", "Telefono", "Sconosciuto"
   estimates-model.js   pure: estimated sessions apart (summaries without them, hatched parts of the bars)
@@ -134,21 +141,30 @@ dashboard/
   youtube-model.js     pure: the YouTube section of "Oggi" (per device, channels, longest, hours, searches)
   period-model.js      pure: what "Settimana / Mese" shows (totals, stacked bars, comparison, heatmap, YouTube,
                        the months of the month picker)
+  recap-model.js       pure: what "Recap" shows (coverage, yearly comparison, persistent channels by active
+                       months, monthly breakdown, stacked monthly chart, compact and per-month LLM exports)
   takeout-model.js     pure: "Importa dati passati" (backfill state, the table of Takeout files, size
                        limit, events in parts, progress bar and result texts)
   categories-model.js  pure: what "Categorie" shows (unclassified queue, rules/overrides helpers, colours)
   explore-model.js     pure: "Esplora" state in the hash, rows, CSV/JSON/LLM-text exports, bulk category overrides
+  search.html, search.css, search.js, search-page.js
+                       dedicated full-viewport Everything-style Video Archive & Search page: virtualized list
+                       over all YouTube videos (unique videos or every watch session) and all sessions,
+                       sidebar facets, bulk recategorization, and CSV/JSON/Markdown/LLM exports
   journal-model.js     pure: "Diario" days and periods, which journals to build, status line, .md/.json exports
   debug.html, debug.js debug page: the raw session list, "Salva ora", "Aggiorna"
 popup/
   popup.html, popup.js, popup.css
-                       toolbar popup: today's three numbers, pause buttons, "Apri dashboard"
+                       toolbar popup: today's three numbers, pause buttons, lazy Everything-style quick
+                       video search, "Apri dashboard" and "Archivio video ↗"
   popup-model.js       pure: popup summary values, pause targets and status text
 shared/
   utils.js             pure helpers: URL normalization, local days, ignored pages, searches, YouTube page
                        kinds, a stable 64-bit string hash (hashString)
   categories.js        the categories of spec B4, their fixed colours and default classification rules
   explore.js           pure Explore engine: filter, group, sort sessions; filters <-> #esplora?... hash
+  search.js            pure Everything-style search engine: in-memory index (unique videos + sessions),
+                       boolean/wildcard/regex/field-operator parser, relevance ranking, facets, highlights, exports
   privacy.js           pure privacy settings and applyPrivacy, the filter every session is written through
   takeout.js           pure Google Takeout parsers (M9.2): a file's kind from its content, its events;
                        readTakeoutFile (kind and events in one read, M9.4)
@@ -167,10 +183,12 @@ tests/
   today-model.test.js  unit tests for dashboard/today-model.js and shared/categories.js
   youtube-model.test.js  unit tests for dashboard/youtube-model.js
   period-model.test.js  unit tests for dashboard/period-model.js
+  recap-model.test.js  unit tests for dashboard/recap-model.js
   categories-model.test.js  unit tests for dashboard/categories-model.js
   popup-model.test.js  unit tests for popup/popup-model.js
   classifier.test.js   unit tests for background/classifier.js and DEFAULT_RULES in shared/categories.js
   explore.test.js      unit tests for shared/explore.js: 2,000 seeded sessions, filter combinations under 300 ms
+  search.test.js       unit tests and 20,000-session benchmark for shared/search.js (Everything-style search)
   explore-model.test.js  unit tests for dashboard/explore-model.js
   estimates-model.test.js  unit tests for dashboard/estimates-model.js and the timeline's estimated flag
   settings-model.test.js  unit tests for dashboard/settings-model.js
@@ -209,7 +227,7 @@ tests/
     youtube.spec.js        the fake watch page: heartbeats; play/pause/play gives one session (±2 s);
                            a video behind another page is background_audio; no tab session for /watch
     summary.spec.js        a write stores the day's summary and sends data-changed, once per 5 s
-    dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the six views;
+    dashboard.spec.js      "Oggi" matches computeDaySummary and redraws on data-changed; the seven views;
                            the YouTube section: minutes and Shorts per device, searches in time order;
                            "Settimana / Mese": stacked bars, heatmap, summary backfill, YouTube comparison
     popup.spec.js          today's three numbers, pause buttons ("1 ora", "Fino a domani", "Riprendi"),
@@ -221,6 +239,8 @@ tests/
     layout.spec.js         long titles stay inside their cards in "Oggi" and "Categorie"
     explore.spec.js        "Esplora": a search from the address, totals, CSV/JSON download, filters in the
                            hash, grouping and sort, "cambia categoria a tutti", a click opens the page
+    search.spec.js         "Archivio video": Everything-style search, 1,200-video virtual scrolling (no 500 cap),
+                           unique vs all watches, sidebar facets, bulk recategorization, exports, popup quick search
     journal.spec.js        the 00:05 alarm; the start-up catch-up builds two seeded past days; "Diario"
                            shows them, builds today's on request; "Copia per LLM"; .md and .json
                            exports; Esplora's "testo per LLM" export
@@ -241,6 +261,8 @@ tests/
     past-data.spec.js      "Importa dati passati": "Importa di nuovo"; the Takeout fixtures chosen with "Scegli i
                            file", the table, the counts equal to planTakeoutImport, a second import adds no
                            session; the month picker opens the fixtures' month; the lane "Sconosciuto" in "Oggi"
+    recap.spec.js          "Recap": multi-year coverage, persistent channels across months, year drill-down,
+                           estimate toggle, and compact / per-month LLM exports
   fixtures/            pages served to the end-to-end tests; youtube-watch.html is a fake
                        watch page with a generated 120 s silent video and a window.__fixture hook;
                        feed-history-synthetic.html is a hand-built history page for the parser;
@@ -780,11 +802,13 @@ during its day (today's, on request) is not, and is built again when next needed
 ## Dashboard
 
 `chrome-extension://<id>/dashboard/dashboard.html`, also opened by the popup's "Apri
-dashboard" button. A navigation bar switches between the six views of spec
-B5: "Oggi", "Settimana / Mese", "Esplora", "Categorie", "Diario" and "Impostazioni". Each
-view has its own address (`#oggi`, `#settimana`, `#esplora`, `#categorie`, `#diario`,
-`#impostazioni`, after `dashboard.html`), and anything after a `?` holds view parameters
-(`#settimana?settimana=YYYY-MM-DD`, `#settimana?mese=YYYY-MM`, and Esplora's filters).
+dashboard" button. A navigation bar switches between the seven views: "Oggi", "Settimana /
+Mese", "Recap", "Esplora", "Categorie", "Diario" and "Impostazioni", alongside the
+"Archivio video" link to the dedicated full-screen Everything-style search page
+(`dashboard/search.html`). Each view has its own address (`#oggi`, `#settimana`, `#recap`,
+`#esplora`, `#categorie`, `#diario`, `#impostazioni`, after `dashboard.html`), and
+anything after a `?` holds view parameters (`#settimana?settimana=YYYY-MM-DD`,
+`#settimana?mese=YYYY-MM`, `#recap?anno=YYYY`, and Esplora's filters).
 "Impostazioni" has the "Sincronizzazioni", "Importa dati passati", "Privacy", "Pausa",
 "Conservazione", "Backup" and "Cancellazione dei dati" sections. When a backup is due (see "Backup"), a line under
 the navigation bar says so on every view, with a link to "Impostazioni".
@@ -939,6 +963,17 @@ date range (all of them when no period is set) and filters them in memory. It sh
   worker reclassifies the past. Results without a URL are left as they are. The
   overrides are listed, and can be removed, in "Categorie".
 
+"Recap" (pure `dashboard/recap-model.js`) aggregates the whole database or one chosen year
+(`#recap` or `#recap?anno=YYYY`), respecting the shared "includi stime" toggle. It shows
+the exact date coverage ("Dati dal … al …"), totals, a monthly stacked bar chart by
+category, a year-by-year comparison table (clicking a year opens that year), the most
+persistent YouTube channels ranked by distinct active months (separating long-term
+interests from short spikes), top channels by video count, top non-YouTube sites, frequent
+searches, and a month-by-month table. For LLM analysis across thousands of videos, it
+provides three exports: a compact Markdown summary (copy or `.md`) that fits in a single
+prompt, a structured monthly JSON pack (`diario-recap-mesi-*.json`) for hierarchical
+month → year → overall synthesis, and per-month "Copia LLM" / `.md` buttons.
+
 "Diario" (pure `dashboard/journal-model.js`) shows one day's journal as stored, with when it
 was built. It opens on yesterday, the last whole day; "‹ Precedente", the date picker and
 "Successivo ›" (never past today) choose the day. A past day with sessions and no complete
@@ -958,7 +993,7 @@ The page redraws when the service worker sends `{ type: 'data-changed', day }` f
 shown day, and every 30 s as a safety net, without reloading. Light and dark follow the
 system setting (`prefers-color-scheme`), the charts included. What the views show is
 computed by the pure `dashboard/today-model.js`, `dashboard/youtube-model.js`,
-`dashboard/period-model.js`, `dashboard/categories-model.js`,
+`dashboard/period-model.js`, `dashboard/recap-model.js`, `dashboard/categories-model.js`,
 `dashboard/explore-model.js`, `dashboard/estimates-model.js`,
 `dashboard/settings-model.js` and `dashboard/journal-model.js`, all tested in node. Each
 category has one fixed colour, defaulting to `shared/categories.js` (with any custom
@@ -990,6 +1025,35 @@ daily summary. `sortSessions` sorts sessions or groups by `data`, `durata` or `n
 `q`, `periodo`, `dal`, `al`, `dispositivo`, `tipo`, `categoria`, `sito`, `canale`,
 `dalle`, `alle`, `durata`), dropping values that are not valid.
 
+## Video Archive & Everything-style search
+
+`dashboard/search.html` (`dashboard/search-page.js`, `dashboard/search.js`, pure
+`shared/search.js`) provides a dedicated full-viewport Everything-style search workspace
+over **all** watched YouTube videos (from Google Takeout, live PC playback, phone history
+sync, and Chrome backfill) as well as all other recorded sessions, without Esplora's
+500-row display limit:
+
+- **Fast two-stage indexing & virtual scrolling:** opens immediately on the `yt.videoId`
+  IndexedDB index (enriched with `ytMeta` and cross-session metadata), renders tens or
+  hundreds of thousands of rows smoothly with virtual scrolling, and loads non-YouTube
+  sessions lazily when switching to "Tutte le attività", "Ricerche", or "Non classificati"
+  (or typing a web/search operator).
+- **Unique videos vs. all watches:** toggles between deduplicated unique videos (1 row per
+  `videoId`, with watch count `×N`, first/last watch dates, total duration, and a "Storico"
+  jump to all watch dates) and individual watch sessions.
+- **Everything-style syntax:** space = AND, `|` or `OR` = OR, `-` or `!` = NOT, `"exact
+  phrase"`, `*` / `?` wildcards, `Aa` (match case), `\b` (whole word), `.*` (regex),
+  diacritic-insensitive folding, `<mark>` match highlights, and field operators in both
+  Italian and English (`canale:`/`channel:`, `titolo:`/`title:`, `cat:`, `tipo:`/`is:`,
+  `dal:`/`after:`, `al:`/`before:`, `data:`/`date:`, `ore:`/`hour:`, `durata:`/`dur:`,
+  `volte:`/`views:`, `dispositivo:`/`device:`, `fonte:`/`source:`, `id:`, `sito:`/`site:`,
+  `ricerca:`/`query:`, `regex:`).
+- **Sidebar facets, bulk actions & exports:** Smart Views with live counts, collapsible
+  Year/Month tree, searchable list across every YouTube channel, categories with colour
+  swatches, multi-column sorting and collapsible grouping, bulk category overrides by video
+  URL or channel, keyboard navigation (`/`, `Ctrl+K`, `↑`/`↓`, `Enter`, `Esc`), and full
+  CSV, JSON, Markdown and LLM-text exports.
+
 ## Popup
 
 Clicking the extension's toolbar icon opens `popup/popup.html` (logic in `popup/popup.js`
@@ -1002,6 +1066,9 @@ and pure `popup/popup-model.js`). It reads today's summary (falling back to
 - pause controls ("1 ora", "Fino a domani", "Riprendi") that update `meta.paused` and
   notify the service worker with `{ type: 'pause-changed' }` so tracking and the `"II"`
   badge update immediately;
+- a lazy-loaded Everything-style quick search box over all watched YouTube videos (indexes
+  only once you type, keeping popup startup instant) with highlighted results, keyboard
+  navigation (`↑`/`↓`, `Enter`, `Ctrl+Enter`), and an "Archivio video ↗" button;
 - "Apri dashboard", which opens `dashboard/dashboard.html` in a new tab.
 
 ## Debug page

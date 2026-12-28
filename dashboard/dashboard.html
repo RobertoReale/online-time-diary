@@ -16,11 +16,13 @@
     <nav class="views-nav" aria-label="Viste">
       <a href="#oggi" data-view="oggi">Oggi</a>
       <a href="#settimana" data-view="settimana">Settimana / Mese</a>
+      <a href="#recap" data-view="recap">Recap</a>
       <a href="#esplora" data-view="esplora">Esplora</a>
       <a href="#categorie" data-view="categorie">Categorie</a>
       <a href="#diario" data-view="diario">Diario</a>
       <a href="#impostazioni" data-view="impostazioni">Impostazioni</a>
     </nav>
+    <a href="search.html" class="topbar-search-link" id="nav-video-search">Archivio video</a>
   </header>
 
   <p class="backup-reminder" id="backup-reminder" role="status" hidden>
@@ -260,9 +262,137 @@
         <p class="empty" id="period-yt-hour-empty" hidden>Nessun video guardato in questo periodo.</p>
       </section>
     </section>
+
+    <section class="view" id="view-recap" data-view="recap" aria-labelledby="recap-title" hidden>
+      <div class="view-head">
+        <h2 id="recap-title">Recap</h2>
+        <div class="period-controls">
+          <label class="field recap-scope-field">
+            <span class="visually-hidden">Anno del recap</span>
+            <select id="recap-scope" aria-label="Periodo del recap">
+              <option value="all">Tutti gli anni</option>
+            </select>
+          </label>
+          <a href="search.html" class="btn" id="recap-open-search">Cerca tutti i video ↗</a>
+        </div>
+        <label class="estimates-toggle">
+          <input type="checkbox" id="recap-include-estimates" class="include-estimates" checked>
+          includi stime
+        </label>
+        <span id="recap-status" class="muted status" role="status"></span>
+      </div>
+
+      <p class="muted recap-coverage" id="recap-coverage"></p>
+
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label">Tempo totale</span>
+          <span class="stat-value" id="recap-stat-total">–</span>
+          <span class="stat-note muted" id="recap-stat-estimated" hidden></span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Giorni e mesi attivi</span>
+          <span class="stat-value" id="recap-stat-activity">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">YouTube</span>
+          <span class="stat-value" id="recap-stat-youtube">–</span>
+          <span class="stat-note muted" id="recap-stat-yt-time" hidden></span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Canali e ricerche</span>
+          <span class="stat-value" id="recap-stat-channels-searches">–</span>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="recap-llm-title">
+        <h3 id="recap-llm-title">Analisi con un LLM (mese → anno → riepilogo)</h3>
+        <p class="muted section-hint">Con migliaia di video un elenco grezzo è troppo lungo per un solo messaggio: qui puoi copiare o scaricare una sintesi compatta pronta per un LLM, oppure il pacchetto strutturato mese per mese.</p>
+        <div class="data-row">
+          <button type="button" class="btn btn-primary" id="recap-copy-llm">Copia sintesi per LLM</button>
+          <button type="button" class="btn" id="recap-export-md">Esporta sintesi (.md)</button>
+          <button type="button" class="btn" id="recap-export-pack">Esporta pacchetto mensile (.json)</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="recap-monthly-chart-title">
+        <h3 id="recap-monthly-chart-title">Andamento per mese e categoria</h3>
+        <div class="chart-box period-chart-box" id="recap-monthly-chart-box">
+          <canvas id="recap-monthly-chart" aria-labelledby="recap-monthly-chart-title" role="img"></canvas>
+        </div>
+        <p class="empty" id="recap-monthly-empty" hidden>Nessuna attività registrata in questo periodo.</p>
+      </section>
+
+      <section class="card" id="recap-years-card" aria-labelledby="recap-years-title">
+        <h3 id="recap-years-title">Confronto anno per anno</h3>
+        <div class="table-wrap">
+          <table class="sessions recap-years-table" id="recap-years-table">
+            <thead>
+              <tr>
+                <th>Anno</th>
+                <th>Mesi</th>
+                <th>Tempo totale</th>
+                <th>YouTube</th>
+                <th>Canali</th>
+                <th>Ricerche</th>
+                <th>Categoria principale</th>
+                <th>Canale principale</th>
+              </tr>
+            </thead>
+            <tbody id="recap-years-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="recap-years-empty" hidden>Nessun anno con dati.</p>
+      </section>
+
+      <div class="cards">
+        <section class="card" aria-labelledby="recap-persistent-title">
+          <h3 id="recap-persistent-title">Canali più costanti nel tempo</h3>
+          <p class="muted section-hint">Ordinati per numero di mesi distinti in cui li hai guardati: distinguono gli interessi duraturi dalle fasi passeggere.</p>
+          <ol class="ranking" id="recap-persistent-channels"></ol>
+        </section>
+
+        <section class="card" aria-labelledby="recap-top-channels-title">
+          <h3 id="recap-top-channels-title">Canali con più video</h3>
+          <ol class="ranking" id="recap-top-channels"></ol>
+        </section>
+
+        <section class="card" aria-labelledby="recap-sites-searches-title">
+          <h3 id="recap-sites-searches-title">Siti principali e ricerche</h3>
+          <h4 id="recap-sites-title">Siti (esclusi YouTube e motori di ricerca)</h4>
+          <ol class="ranking" id="recap-top-sites"></ol>
+          <h4 id="recap-searches-title">Ricerche più frequenti</h4>
+          <ol class="ranking" id="recap-top-searches"></ol>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="recap-months-title">
+        <h3 id="recap-months-title">Riepilogo mese per mese</h3>
+        <p class="muted section-hint">Puoi copiare o scaricare il dossier di un singolo mese per farlo sintetizzare a un LLM, poi unire le sintesi mensili nel riepilogo dell'anno.</p>
+        <div class="table-wrap">
+          <table class="sessions recap-months-table" id="recap-months-table">
+            <thead>
+              <tr>
+                <th>Mese</th>
+                <th>Giorni</th>
+                <th>Tempo</th>
+                <th>Video</th>
+                <th>Ricerche</th>
+                <th>Canali principali</th>
+                <th>Azioni LLM</th>
+              </tr>
+            </thead>
+            <tbody id="recap-months-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="recap-months-empty" hidden>Nessun mese con dati.</p>
+      </section>
+    </section>
+
     <section class="view" id="view-esplora" data-view="esplora" aria-labelledby="esplora-title" hidden>
       <div class="view-head">
         <h2 id="esplora-title">Esplora</h2>
+        <a href="search.html" class="btn btn-primary" id="explore-open-advanced">Archivio video / Ricerca avanzata ↗</a>
         <span id="explore-status" class="muted status" role="status"></span>
       </div>
 
@@ -593,6 +723,7 @@
             <div class="data-row">
               <label class="btn file-pick">Scegli la cartella Takeout<input type="file" id="takeout-folder" class="visually-hidden" webkitdirectory multiple></label>
               <label class="btn file-pick">Scegli i file<input type="file" id="takeout-files" class="visually-hidden" multiple accept=".json,application/json"></label>
+              <a href="search.html" class="btn" id="takeout-open-search">Sfoglia tutti i video ↗</a>
             </div>
           </article>
         </div>

@@ -422,3 +422,67 @@ l'importazione non cancella niente, ma aggiunge molte sessioni. Bastano 20 minut
 12. Se un file non viene riconosciuto, se un periodo sembra sbagliato o se un video vecchio
     non si trova, annotare il nome del file o del video cercato e mandarlo a chi sviluppa
     l'estensione (senza mandare i file di Takeout: contengono dati personali).
+
+## Recap — Riepilogo annuale, multiannuale e pacchetti mensili per LLM
+
+Serve a controllare che la vista "Recap" mostri da che data sono disponibili i dati,
+il confronto anno per anno, i canali più costanti nel tempo e le esportazioni compatte
+e mensili per un LLM. Conviene provarla dopo aver importato i dati passati (sezione M9).
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard e nella barra in alto cliccare **"Recap"**.
+3. Sotto il titolo, controllare la riga **"Dati dal … al … · … giorni attivi · … mesi · … anni"**:
+   deve mostrare l'intero arco di tempo importato e registrato.
+4. Controllare i quattro numeri in alto, il grafico **"Andamento per mese e categoria"** e
+   la tabella **"Confronto anno per anno"**.
+5. Cliccare un anno nella tabella (o sceglierlo nel menu in alto al posto di **"Tutti gli
+   anni"**): tutti i numeri, il grafico e l'elenco dei mesi devono filtrarsi su quell'anno.
+   Tornare su **"Tutti gli anni"**.
+6. Guardare **"Canali più costanti nel tempo"**: in cima devono esserci i canali seguiti
+   in più mesi diversi, non solo quelli con un picco in una singola settimana.
+7. Togliere la spunta a **"includi stime"**: i dati stimati (telefono e Takeout) spariscono
+   dai totali; rimetterla.
+8. Nel riquadro **"Analisi con un LLM"**:
+   - cliccare **"Copia sintesi per LLM"** e incollare in un editor o in un LLM per
+     controllare che il testo sia compatto e leggibile;
+   - cliccare **"Esporta sintesi (.md)"** e **"Esporta pacchetto mensile (.json)"** per
+     verificare che Chrome scarichi i due file `diario-recap-...`;
+   - nella tabella **"Riepilogo mese per mese"**, cliccare **"Copia LLM"** o **".md"** su
+     un singolo mese per ottenere il dossier dettagliato di quel mese.
+
+## Archivio video — Ricerca dettagliata (stile Everything) su tutti i video YouTube
+
+Serve a verificare di poter scorrere e cercare tra **tutti** i video YouTube mai guardati
+(importati da Google Takeout, registrati su PC o sincronizzati dal telefono), senza il
+limite delle 500 righe di "Esplora" e con gli operatori avanzati in stile Everything.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare).
+2. Aprire la dashboard e nella barra in alto cliccare **"Archivio video"** (in alternativa,
+   cliccare l'icona dell'estensione e premere **"Archivio video ↗"**).
+3. Verificare nella barra in basso il numero totale di **video unici** e di
+   **visualizzazioni** indicizzate: devono comparire tutti i video importati da Takeout e
+   quelli registrati, e scorrendo la tabella si può arrivare fino al video più vecchio senza
+   troncamenti.
+4. Provare i pulsanti **"Video unici"** e **"Tutte le visualizzazioni"**:
+   - in **"Video unici"** un video rivisto più volte compare una sola volta con il badge
+     `×N` e il pulsante **"Storico"**: cliccarlo mostra tutte le date in cui lo si è visto;
+   - cliccare **"Azzera filtri"** per tornare all'elenco completo.
+5. Cliccare **"Sintassi (?)"** in alto a destra per vedere gli operatori e provarne alcuni:
+   - cercare con `|` (es. `storia | scienza`), esclusione `-tipo:short`, frase esatta
+     `"..."`, canale `canale:"Nome Canale"`, anno `dal:2024 al:2024`, durata `durata:>=15m`,
+     orario `ore:22-2`, rivisti `volte:>=2`;
+   - provare i pulsanti **`Aa`**, **`\b`** e **`.*`** (espressioni regolari);
+   - verificare che le parole trovate siano evidenziate nei titoli e nei canali.
+6. Nella barra laterale a sinistra:
+   - provare le **Viste rapide** (*Solo video*, *Solo Shorts*, *YouTube Music*, *Rivisti più
+     volte*, *Tutte le attività (web + YT)*);
+   - espandere un anno in **Anni e mesi** e cliccare un mese;
+   - scrivere parte del nome di un canale in **Filtra tra tutti i canali…** e cliccarlo.
+7. Selezionare uno o più video con le caselle di spunta e provare **"Categoria ai canali"**
+   (o **"Categoria ai video"**), **"Copia URL"** ed **"Esporta"** (CSV, JSON, Markdown o
+   Testo per LLM).
+8. Cliccare l'icona dell'estensione nella barra di Chrome e scrivere una parola o
+   `canale:...` nella casella **"Cerca tra tutti i video YouTube…"**: devono comparire i
+   risultati istantanei con il link **"Vedi tutti ↗"** verso l'archivio completo.

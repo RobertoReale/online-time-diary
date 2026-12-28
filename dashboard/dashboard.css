@@ -101,6 +101,23 @@ h3 {
   font-weight: 600;
 }
 
+.topbar-search-link {
+  margin-left: auto;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+
+.topbar-search-link:hover {
+  filter: brightness(0.96);
+}
+
 main {
   max-width: 1200px;
   margin: 0 auto;
@@ -437,6 +454,43 @@ table.yt-numbers td.total {
   height: 220px;
 }
 
+/* "Recap" view (yearly and multi-year summary + monthly LLM exports) */
+
+.recap-coverage {
+  margin: -0.35rem 0 0;
+  font-size: 0.9rem;
+}
+
+.recap-scope-field {
+  margin: 0;
+}
+
+.recap-year-btn {
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.recap-year-btn:hover {
+  opacity: 0.8;
+}
+
+.recap-month-actions {
+  display: inline-flex;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.recap-month-channels {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 /* "Settimana / Mese" view (spec B5) */
 
 .period-controls {
@@ -551,6 +605,8 @@ table.heatmap td.heatmap-cell {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
   font: inherit;
   font-size: 0.85rem;
   padding: 0.32rem 0.7rem;
@@ -560,6 +616,7 @@ table.heatmap td.heatmap-cell {
   color: var(--text);
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .btn:hover:not(:disabled) {

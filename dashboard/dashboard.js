@@ -108,6 +108,7 @@ import {
   validateRuleInput,
 } from './categories-model.js';
 import { GROUP_BY, SORT_BY, defaultFilters, filterSessions, totalsOf } from '../shared/explore.js';
+import { exploreStateToSearchUrl } from '../shared/search.js';
 import {
   GROUP_LABELS,
   ROWS_SHOWN,
@@ -146,11 +147,23 @@ import {
   tooLargeRow,
   unreadRow,
 } from './takeout-model.js';
+import {
+  availableYears,
+  buildMonthLlmText,
+  buildMonthlyPackJson,
+  buildRecapLlmText,
+  computeRecap,
+  coverageText,
+  monthlyCategoryStack,
+  parseRecapQuery,
+  recapFileName,
+  recapQuery,
+} from './recap-model.js';
 import { BACKFILL_META_KEY, BACKFILL_RUN_MESSAGE } from '../background/backfill.js';
 import { TAKEOUT_IMPORT_MESSAGE, TAKEOUT_PART_MESSAGE, TAKEOUT_PROGRESS_MESSAGE } from '../background/takeout-import.js';
 
-/** The views of spec B5, by the name used in the page's URL fragment (`#oggi`, ...). */
-const VIEWS = ['oggi', 'settimana', 'esplora', 'categorie', 'diario', 'impostazioni'];
+/** The views of the dashboard, by the name used in the page's URL fragment (`#oggi`, ...). */
+const VIEWS = ['oggi', 'settimana', 'recap', 'esplora', 'categorie', 'diario', 'impostazioni'];
 const DEFAULT_VIEW = 'oggi';
 
 /** Spec B5: the dashboard refreshes anyway every 30 s. */
@@ -192,6 +205,7 @@ function showCurrentView() {
   renderBackupState();
   if (view === 'oggi') refreshToday();
   else if (view === 'settimana') refreshPeriod();
+  else if (view === 'recap') refreshRecap();
   else if (view === 'esplora') refreshExplore();
   else if (view === 'categorie') refreshCategories();
   else if (view === 'diario') refreshJournal();
@@ -258,6 +272,7 @@ for (const box of document.querySelectorAll('.include-estimates')) {
     showIncludeEstimates();
     if (currentView() === 'oggi') refreshToday();
     else if (currentView() === 'settimana') refreshPeriod();
+    else if (currentView() === 'recap') refreshRecap();
   });
 }
 showIncludeEstimates();
@@ -1845,13 +1860,17 @@ function truncationNote(shown, total) {
 function renderExploreResults(arranged, state, colorMap) {
   const container = byId('explore-results');
   const truncated = byId('explore-truncated');
+  const searchHref = exploreStateToSearchUrl(state);
+  byId('explore-open-advanced').href = searchHref;
   byId('explore-empty').hidden = arranged.sessions.length > 0;
   truncated.hidden = true;
   if (state.groupBy === 'nessuno') {
     const shown = arranged.sessions.slice(0, ROWS_SHOWN);
     container.replaceChildren(...(shown.length > 0 ? [exploreTable(shown, colorMap)] : []));
     if (shown.length < arranged.sessions.length) {
-      truncated.textContent = truncationNote(shown.length, arranged.sessions.length);
+      const fullLink = element('a', { text: 'Apri tutti i risultati in Archivio video ↗' });
+      fullLink.href = searchHref;
+      truncated.replaceChildren(`${truncationNote(shown.length, arranged.sessions.length)} `, fullLink);
       truncated.hidden = false;
     }
     return;
@@ -2356,6 +2375,7 @@ byId('retention-form').addEventListener('submit', async (event) => {
 function refreshAfterDeletion() {
   refreshToday();
   refreshPeriod();
+  refreshRecap();
   refreshExplore();
   refreshCategories();
   refreshJournal();
@@ -2693,6 +2713,351 @@ byId('journal-period-form').addEventListener('submit', async (event) => {
 });
 
 // ---------------------------------------------------------------------------------------
+// "Recap" (yearly & multi-year summary, persistent channels, monthly LLM exports)
+
+let recapSnapshot = null;
+let recapMonthlyChart = null;
+let recapChartSeconds = [];
+
+function navigateRecap(scope) {
+  const query = recapQuery(scope);
+  location.hash = query ? `#recap?${query}` : '#recap';
+}
+
+function loadRecapData(scope) {
+  return db.transaction('r', db.sessions, db.meta, db.rules, db.overrides, async () => {
+    const [sessionDays, sessions, storedCategories, rules, overrides] = await Promise.all([
+      db.sessions.orderBy('day').uniqueKeys(),
+      scope === 'all'
+        ? db.sessions.toArray()
+        : db.sessions.where('day').between(`${scope}-01-01`, `${scope}-12-31`, true, true).toArray(),
+      getMeta(CATEGORIES_META_KEY),
+      db.rules.toArray(),
+      db.overrides.toArray(),
+    ]);
+    const colorMap = buildColorMap(resolveCategories(storedCategories, rules, overrides));
+    return { years: availableYears(sessionDays), sessions, colorMap };
+  });
+}
+
+function renderRecapScopePicker(years, activeScope) {
+  const select = byId('recap-scope');
+  const options = [{ value: 'all', label: 'Tutti gli anni' }, ...years.map((y) => ({ value: y, label: y }))];
+  if (activeScope !== 'all' && !years.includes(activeScope)) {
+    options.push({ value: activeScope, label: activeScope });
+  }
+  select.replaceChildren(
+    ...options.map(({ value, label }) => {
+      const opt = element('option', { text: label });
+      opt.value = value;
+      return opt;
+    }),
+  );
+  select.value = activeScope;
+}
+
+function renderRecapStats(recap) {
+  const total = byId('recap-stat-total');
+  total.textContent = formatDuration(recap.totals.totalSec);
+  total.dataset.sec = String(recap.totals.totalSec);
+  renderEstimatedNote('recap-stat-estimated', includeEstimates ? recap.totals.estimatedSec : 0);
+
+  const daysText = recap.coverage.activeDays === 1 ? '1 giorno' : `${recap.coverage.activeDays} giorni`;
+  const monthsText = recap.coverage.activeMonths === 1 ? '1 mese' : `${recap.coverage.activeMonths} mesi`;
+  const activity = byId('recap-stat-activity');
+  activity.textContent = `${daysText} · ${monthsText}`;
+  activity.dataset.days = String(recap.coverage.activeDays);
+  activity.dataset.months = String(recap.coverage.activeMonths);
+
+  const yt = byId('recap-stat-youtube');
+  const videoCount = recap.totals.youtubeVideos + recap.totals.youtubeShorts;
+  yt.textContent = `${videoCount} video`;
+  yt.dataset.videos = String(recap.totals.youtubeVideos);
+  yt.dataset.shorts = String(recap.totals.youtubeShorts);
+  const ytTime = byId('recap-stat-yt-time');
+  ytTime.hidden = videoCount === 0 && recap.totals.youtubeSec === 0;
+  ytTime.textContent = `${formatDuration(recap.totals.youtubeSec)} guardati${
+    recap.totals.youtubeShorts > 0 ? ` · ${recap.totals.youtubeShorts} Shorts` : ''
+  }`;
+
+  const chSearch = byId('recap-stat-channels-searches');
+  const chText = recap.totals.uniqueChannels === 1 ? '1 canale' : `${recap.totals.uniqueChannels} canali`;
+  const srText = recap.totals.totalSearches === 1 ? '1 ricerca' : `${recap.totals.totalSearches} ricerche`;
+  chSearch.textContent = `${chText} · ${srText}`;
+}
+
+function renderRecapMonthlyChart(recap, colorMap) {
+  const stack = monthlyCategoryStack(recap.months, colorMap, { singleYear: recap.scope !== 'all' });
+  const empty = stack.datasets.length === 0;
+  byId('recap-monthly-chart-box').hidden = empty;
+  byId('recap-monthly-empty').hidden = !empty;
+  if (empty) return;
+
+  const toHours = (values) => values.map((s) => Math.round((s / 3600) * 10) / 10);
+  const datasets = stack.datasets.map((ds) => ({
+    label: ds.category,
+    data: toHours(ds.sec),
+    backgroundColor: ds.color,
+  }));
+  recapChartSeconds = stack.datasets.map((ds) => ds.sec);
+
+  if (recapMonthlyChart) {
+    recapMonthlyChart.data.labels = stack.labels;
+    recapMonthlyChart.data.datasets = datasets;
+    recapMonthlyChart.update();
+    return;
+  }
+  recapMonthlyChart = new Chart(byId('recap-monthly-chart'), {
+    type: 'bar',
+    data: { labels: stack.labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: true, position: 'bottom' },
+        tooltip: {
+          callbacks: {
+            label: (item) =>
+              `${item.dataset.label}: ${formatDuration(recapChartSeconds[item.datasetIndex]?.[item.dataIndex])}`,
+          },
+        },
+      },
+      scales: {
+        x: { stacked: true, ticks: {}, grid: { display: false } },
+        y: { stacked: true, beginAtZero: true, title: { display: true, text: 'ore' }, ticks: {}, grid: {} },
+      },
+    },
+  });
+  applyChartTheme(recapMonthlyChart);
+  recapMonthlyChart.update();
+}
+
+function renderRecapYearsTable(recap) {
+  const body = byId('recap-years-body');
+  const empty = recap.years.length === 0;
+  byId('recap-years-table').hidden = empty;
+  byId('recap-years-empty').hidden = !empty;
+  if (empty) {
+    body.replaceChildren();
+    return;
+  }
+  body.replaceChildren(
+    ...recap.years.map((y) => {
+      const tr = element('tr');
+      tr.dataset.year = y.year;
+      const yearCell = element('td');
+      const btn = element('button', { className: 'recap-year-btn', text: y.year });
+      btn.type = 'button';
+      btn.dataset.action = 'open-year';
+      btn.dataset.year = y.year;
+      yearCell.append(btn);
+      tr.append(
+        yearCell,
+        element('td', { className: 'number', text: String(y.activeMonths) }),
+        element('td', { className: 'number', text: formatDuration(y.totalSec) }),
+        element('td', { className: 'number', text: `${y.videos + y.shorts} (${formatDuration(y.youtubeSec)})` }),
+        element('td', { className: 'number', text: String(y.uniqueChannels) }),
+        element('td', { className: 'number', text: String(y.searches) }),
+        element('td', { text: y.topCategory }),
+        element('td', { text: y.topChannel || '–' }),
+      );
+      return tr;
+    }),
+  );
+}
+
+function renderRecapRanking(id, items, emptyText) {
+  const list = byId(id);
+  if (items.length === 0) {
+    list.replaceChildren(element('li', { className: 'empty', text: emptyText }));
+    return;
+  }
+  list.replaceChildren(
+    ...items.map(({ name, detail, value, title }) => {
+      const li = element('li');
+      const nameNode = element('span', { className: 'name', text: name, title: title || name });
+      if (detail) {
+        nameNode.append(' ', element('span', { className: 'detail', text: detail }));
+      }
+      li.append(nameNode, element('span', { className: 'time', text: value }));
+      return li;
+    }),
+  );
+}
+
+function renderRecapMonthsTable(recap) {
+  const body = byId('recap-months-body');
+  const empty = recap.months.length === 0;
+  byId('recap-months-table').hidden = empty;
+  byId('recap-months-empty').hidden = !empty;
+  if (empty) {
+    body.replaceChildren();
+    return;
+  }
+  // Show newest months first in the table; exports keep chronological order.
+  const newestFirst = [...recap.months].reverse();
+  body.replaceChildren(
+    ...newestFirst.map((m) => {
+      const tr = element('tr');
+      tr.dataset.ym = m.ym;
+      const topCh = m.topChannels
+        .slice(0, 3)
+        .map((c) => `${c.channel} (${c.videos})`)
+        .join(', ');
+      const actionsTd = element('td');
+      const actions = element('div', { className: 'recap-month-actions' });
+      const copyBtn = element('button', { className: 'btn', text: 'Copia LLM' });
+      copyBtn.type = 'button';
+      copyBtn.dataset.action = 'copy-month';
+      copyBtn.dataset.ym = m.ym;
+      const dlBtn = element('button', { className: 'btn', text: '.md' });
+      dlBtn.type = 'button';
+      dlBtn.dataset.action = 'download-month';
+      dlBtn.dataset.ym = m.ym;
+      actions.append(copyBtn, dlBtn);
+      actionsTd.append(actions);
+
+      tr.append(
+        element('td', { className: 'time', text: m.label }),
+        element('td', { className: 'number', text: String(m.activeDays) }),
+        element('td', { className: 'number', text: formatDuration(m.totalSec) }),
+        element('td', { className: 'number', text: String(m.videos + m.shorts) }),
+        element('td', { className: 'number', text: String(m.searches) }),
+        element('td', { className: 'recap-month-channels', text: topCh || '–' }),
+        actionsTd,
+      );
+      return tr;
+    }),
+  );
+}
+
+async function renderRecap() {
+  const status = byId('recap-status');
+  const { scope } = parseRecapQuery(currentQuery());
+  try {
+    const { years, sessions, colorMap } = await loadRecapData(scope);
+    const recap = computeRecap(sessions, { scope, includeEstimates });
+    recapSnapshot = recap;
+
+    renderRecapScopePicker(years, scope);
+    byId('recap-open-search').href = scope === 'all' ? 'search.html' : `search.html?year=${encodeURIComponent(scope)}`;
+    byId('recap-coverage').textContent = coverageText(recap.coverage);
+    renderRecapStats(recap);
+    renderRecapMonthlyChart(recap, colorMap);
+    renderRecapYearsTable(recap);
+    renderRecapRanking(
+      'recap-persistent-channels',
+      recap.persistentChannels.map((c) => ({
+        name: c.channel,
+        detail: `${c.videos} video`,
+        value: `${c.activeMonths} ${c.activeMonths === 1 ? 'mese' : 'mesi'}`,
+        title: c.sampleTitles.join(' | '),
+      })),
+      'Nessun canale YouTube registrato.',
+    );
+    renderRecapRanking(
+      'recap-top-channels',
+      recap.topChannels.map((c) => ({
+        name: c.channel,
+        detail: formatDuration(c.sec),
+        value: `${c.videos} video`,
+        title: c.sampleTitles.join(' | '),
+      })),
+      'Nessun canale YouTube registrato.',
+    );
+    renderRecapRanking(
+      'recap-top-sites',
+      recap.topSites.slice(0, 12).map((s) => ({
+        name: s.domain,
+        detail: `${s.visits} visite`,
+        value: formatDuration(s.sec),
+        title: s.sampleTitles.join(' | '),
+      })),
+      'Nessun sito (oltre a YouTube e ricerche).',
+    );
+    renderRecapRanking(
+      'recap-top-searches',
+      recap.topSearches.slice(0, 15).map((s) => ({
+        name: s.query,
+        detail: s.engine === 'youtube' ? 'YouTube' : s.engine,
+        value: s.count > 1 ? `×${s.count}` : '1',
+      })),
+      'Nessuna ricerca registrata.',
+    );
+    renderRecapMonthsTable(recap);
+
+    const hasData = recap.coverage.totalSessions > 0;
+    byId('recap-copy-llm').disabled = !hasData;
+    byId('recap-export-md').disabled = !hasData;
+    byId('recap-export-pack').disabled = !hasData;
+    status.textContent = updatedStatusText();
+  } catch (error) {
+    status.textContent = `Impossibile leggere il database: ${error?.message ?? error}`;
+  }
+}
+
+const refreshRecap = createRefresher('recap', renderRecap);
+
+byId('recap-scope').addEventListener('change', (event) => {
+  navigateRecap(event.target.value);
+});
+
+byId('recap-years-body').addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-action="open-year"]');
+  if (!btn) return;
+  navigateRecap(btn.dataset.year);
+});
+
+byId('recap-copy-llm').addEventListener('click', async () => {
+  if (!recapSnapshot) return;
+  const status = byId('recap-status');
+  try {
+    await navigator.clipboard.writeText(buildRecapLlmText(recapSnapshot));
+    status.textContent = 'Sintesi copiata negli appunti per LLM';
+  } catch (error) {
+    status.textContent = `Impossibile copiare: ${error?.message ?? error}`;
+  }
+});
+
+byId('recap-export-md').addEventListener('click', () => {
+  if (!recapSnapshot) return;
+  const text = buildRecapLlmText(recapSnapshot);
+  downloadText(text, 'text/markdown;charset=utf-8', recapFileName(recapSnapshot.scope, 'summary', 'md'));
+  byId('recap-status').textContent = 'Sintesi Markdown esportata';
+});
+
+byId('recap-export-pack').addEventListener('click', () => {
+  if (!recapSnapshot) return;
+  const text = buildMonthlyPackJson(recapSnapshot, { now: Date.now() });
+  downloadText(text, 'application/json', recapFileName(recapSnapshot.scope, 'pack', 'json'));
+  byId('recap-status').textContent = `Pacchetto mensile esportato (${recapSnapshot.months.length} mesi)`;
+});
+
+byId('recap-months-body').addEventListener('click', async (event) => {
+  const btn = event.target.closest('button[data-action]');
+  if (!btn || !recapSnapshot) return;
+  const monthData = recapSnapshot.months.find((m) => m.ym === btn.dataset.ym);
+  if (!monthData) return;
+  const status = byId('recap-status');
+  if (btn.dataset.action === 'copy-month') {
+    try {
+      await navigator.clipboard.writeText(buildMonthLlmText(monthData));
+      status.textContent = `Dossier di ${monthData.label} copiato per LLM`;
+    } catch (error) {
+      status.textContent = `Impossibile copiare: ${error?.message ?? error}`;
+    }
+  } else if (btn.dataset.action === 'download-month') {
+    downloadText(
+      buildMonthLlmText(monthData),
+      'text/markdown;charset=utf-8',
+      recapFileName(monthData.ym, 'month', 'md'),
+    );
+    status.textContent = `Dossier di ${monthData.label} esportato`;
+  }
+});
+
+// ---------------------------------------------------------------------------------------
 // Start-up
 
 window.addEventListener('hashchange', showCurrentView);
@@ -2727,7 +3092,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
     periodYtHourChart.data.datasets[0].backgroundColor = accentColor();
     periodYtHourChart.data.datasets[1].backgroundColor = mutedBarColor();
   }
-  for (const chart of [categoryChart, hourChart, periodCategoryChart, periodYtHourChart]) {
+  for (const chart of [categoryChart, hourChart, periodCategoryChart, periodYtHourChart, recapMonthlyChart]) {
     if (!chart) continue;
     applyChartTheme(chart);
     chart.update();
