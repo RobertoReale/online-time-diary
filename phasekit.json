@@ -80,6 +80,7 @@
     { "target": "M9.2", "tier": "standard" },
     { "target": "M9.3", "tier": "hard" },
     { "target": "M9.4", "tier": "standard" },
-    { "target": "M9.5", "tier": "hard", "note": "DECISION GATE: stops for the owner's Takeout export unless tests/fixtures/private/takeout/ holds JSON files" }
+    { "target": "M9.5", "tier": "hard", "note": "DECISION GATE: stops for the owner's Takeout export unless tests/fixtures/private/takeout/ holds JSON files" },
+    { "target": "M10.1", "tier": "standard" }
   ]
 }

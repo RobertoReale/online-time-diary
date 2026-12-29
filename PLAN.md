@@ -1056,7 +1056,49 @@ machine; `git ls-files tests/fixtures/private` prints nothing; `MANUAL-CHECKS.md
 the Chrome backfill; choose the Takeout folder and import; open "Settimana / Mese" on a
 month of a year ago; find in "Esplora" a video watched long ago).
 
-## 13. Progress ledger
+## 13. PHASE M10 — Personal archive
+
+**Why this phase exists:** the owner keeps one local archive of everything seen and read. The
+diary holds what nothing else has: the seconds really watched and the phone app's videos.
+
+### M10.1 — Hand the sessions to the local archive
+
+**Spec.** None: a request of the owner, made after the spec. The owner approves the permission
+`nativeMessaging`, which starts a program on this PC and reaches no network. Amend invariant 2 of
+section 2 and its test to list it, and the permission list in `AGENT-RULES.md`. Invariant 1 stands.
+
+**Change.**
+- `manifest.json`: add `nativeMessaging`. Do not add a `key`: it would change the extension's id,
+  and Chrome would open an empty database.
+- `background/hub-push.js`, built like `background/retention.js` (an adapter given `chrome`, a
+  `store` and `now`): an alarm every 60 minutes, and one run when Chrome starts. A run opens
+  `chrome.runtime.connectNative('com.robertoreale.lifelog')` and sends pages of 500 sessions as
+  `{ type: 'rows', id, rows }`, each only after the `{ type: 'ack', id }` of the page before, then
+  disconnects. `id` is an integer from 0 (the page's number in the run); `rows` are the session
+  records as the `sessions` store holds them, the same objects a backup's `tables.sessions` lists.
+  The host refuses more than 5,000 rows in one message. It answers `{ type: 'ping' }` with
+  `{ type: 'pong' }`, and anything it cannot accept with `{ type: 'error', error }` (with the `id`
+  when the message had a valid one): an error ends the run like a disconnection.
+- What a run sends: the sessions of the last 14 days, by the `day` index. The first run, and one
+  every 7 days, sends all of them, because categories and corrections change old rows. The archive
+  replaces a row it has by its id, so sending one twice is harmless.
+- State in `meta.hubPush`: `{ lastOkAt, lastFullAt, error }`, `lastFullAt` set only after the last
+  acknowledgement of a complete run. A missing host, a disconnection or 30 seconds without an answer
+  ends the run, stores the error and leaves the rest to the next alarm. It never throws into the
+  service worker, never deletes a session, and never delays the tracker.
+- In "Impostazioni", one line: `Archivio personale: ultimo invio <data e ora>`, or
+  `Archivio personale: non collegato`.
+
+**Blast radius.** `manifest.json`, `background/hub-push.js`, `background/service-worker.js`, the
+settings page, `tests/invariants.test.js`, `PLAN.md`, `AGENT-RULES.md`, `README.md`,
+`MANUAL-CHECKS.md`.
+
+**Done when.** `npm test` and `npx playwright test` pass, with unit tests on a fake port covering:
+a first run that sends everything in pages; a later run that sends 14 days; no second page before
+the acknowledgement of the first; a missing host, and an `error` reply, stored as an error; an interrupted full run that
+leaves `lastFullAt` unchanged.
+
+## 14. Progress ledger
 
 Ticked only when the commit exists. `phasekit status` shows this next to the git log.
 
@@ -1095,3 +1137,4 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M9.3 Import engine: deduplication, durations, phone videos made exact
 - [x] M9.4 Importa dati passati in Impostazioni, and the unknown device in every view
 - [x] M9.5 DECISION GATE: validate the import on the owner's real Takeout export
+- [ ] M10.1 Hand the sessions to the local archive
