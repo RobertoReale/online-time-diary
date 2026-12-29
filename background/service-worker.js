@@ -28,6 +28,7 @@ import { fillMeta, lookupOEmbed, ytSeenEntries } from './yt-meta.js';
 import { SUMMARY_VERSION, SUMMARY_VERSION_KEY, computeDaySummary, createDataChangedNotifier } from './summary.js';
 import { createJournalScheduler } from './journal-schedule.js';
 import { RETENTION_META_KEY, createRetention } from './retention.js';
+import { HUB_PUSH_META_KEY, createHubPush } from './hub-push.js';
 import { LAST_BACKUP_META_KEY, backupReminder } from './backup.js';
 import {
   RECLASSIFY_BATCH_SIZE,
@@ -476,6 +477,23 @@ const retention = createRetention({
 });
 retention.register().catch((error) => {
   console.error('Diario Attività: impossibile programmare la conservazione dei dati.', error);
+});
+
+// The owner's local archive (PLAN.md task M10.1): every hour, and once when Chrome starts,
+// the sessions go to a program on this PC through native messaging, in pages read one at a
+// time (a full run by primary key, the last 14 days by the `day` index). It only reads.
+const hubPush = createHubPush({
+  chrome,
+  store: {
+    getState: () => getMeta(HUB_PUSH_META_KEY),
+    setState: (state) => setMeta(HUB_PUSH_META_KEY, state),
+    sessionsFromDay: (day) => db.sessions.where('day').aboveOrEqual(day).toArray(),
+    sessionsAfter: (id, limit) =>
+      (id === null ? db.sessions.orderBy(':id') : db.sessions.where(':id').above(id)).limit(limit).toArray(),
+  },
+});
+hubPush.register().catch((error) => {
+  console.error("Diario Attività: impossibile programmare l'invio all'archivio personale.", error);
 });
 
 /**

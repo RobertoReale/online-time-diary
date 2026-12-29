@@ -91,14 +91,18 @@ test('invariant 1: extension code makes no network request outside the youtube.c
   assert.deepEqual(offenders, [], `network requests not on the allow list:\n${offenders.join('\n')}`);
 });
 
-// --- Invariant 2: manifest permissions are exactly the spec's -------------
+// --- Invariant 2: manifest permissions are exactly the approved ones ------
 
-const SPEC_PERMISSIONS = ['tabs', 'history', 'idle', 'storage', 'unlimitedStorage', 'alarms'];
+// The spec's six, plus `nativeMessaging`, approved by the owner at task M10.1 for the local
+// archive (it starts a program on this PC and reaches no network).
+const SPEC_PERMISSIONS = ['tabs', 'history', 'idle', 'storage', 'unlimitedStorage', 'alarms', 'nativeMessaging'];
 const SPEC_HOST_PERMISSIONS = ['https://www.youtube.com/*'];
 
-test('invariant 2: manifest permissions, host permissions and incognito are exactly the spec\'s', () => {
+test('invariant 2: manifest permissions, host permissions and incognito are exactly the approved ones', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
+  // A `key` would change the extension's id, and Chrome would open an empty database.
+  assert.equal(manifest.key, undefined, 'no key in the manifest');
   assert.deepEqual([...manifest.permissions].sort(), [...SPEC_PERMISSIONS].sort());
   assert.equal(new Set(manifest.permissions).size, manifest.permissions.length, 'duplicate permission');
   assert.deepEqual([...manifest.host_permissions].sort(), [...SPEC_HOST_PERMISSIONS].sort());

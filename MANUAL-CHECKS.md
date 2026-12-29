@@ -490,3 +490,34 @@ limite delle 500 righe di "Esplora" e con gli operatori avanzati in stile Everyt
    destra nella dashboard o in **Archivio video** per forzare il tema chiaro (o scuro)
    anche se il sistema usa l'altro tema; la scelta si applica subito anche al popup e si
    può riportare su **"Automatico (segue il sistema)"** da **Impostazioni → Aspetto**.
+
+## M10 — Archivio personale
+
+Serve a controllare che l'estensione consegni le sessioni all'archivio personale, il
+programma su questo PC registrato come `com.robertoreale.lifelog`. Nessun dato passa da
+internet: Chrome avvia il programma e gli passa le sessioni direttamente. Bastano 10 minuti.
+
+1. Ricaricare l'estensione: aprire `chrome://extensions` e, sulla scheda "Diario Attività",
+   cliccare "Ricarica" (la freccia circolare). L'estensione ora usa anche il permesso per
+   comunicare con i programmi installati sul PC.
+2. Sempre in `chrome://extensions`, controllare che l'**ID** di "Diario Attività" sia
+   ancora lo stesso di prima, cioè quello scritto in `allowed_origins` nel file
+   `com.robertoreale.lifelog.json` dell'archivio. Se l'ID è diverso, l'archivio rifiuta la
+   connessione: va aggiornato quel file, non l'estensione.
+3. Aprire la dashboard (icona dell'estensione → **"Apri dashboard"**), cliccare
+   **"Impostazioni"** e guardare il riquadro **"Sincronizzazioni"**: sotto la nota sugli
+   altri computer c'è la riga **"Archivio personale: ..."**. Prima del primo invio dice
+   **"Archivio personale: non collegato"**.
+4. Chiudere Chrome del tutto (tutte le finestre) e riaprirlo: all'avvio l'estensione invia
+   le sessioni all'archivio. Il primo invio manda tutte le sessioni, a blocchi di 500, e può
+   richiedere qualche minuto se sono molte.
+5. Tornare in **"Impostazioni"** e ricaricare la pagina (F5): la riga deve dire
+   **"Archivio personale: ultimo invio <data> alle <ora>"**, con la data e l'ora di
+   pochi minuti fa.
+6. Controllare nell'archivio (la sua cartella `data/inbox`) che siano arrivate le sessioni.
+7. Lasciare Chrome aperto per più di un'ora e ricaricare **"Impostazioni"**: l'ora
+   dell'ultimo invio deve essere cambiata (l'estensione invia ogni 60 minuti le sessioni
+   degli ultimi 14 giorni, e tutte una volta alla settimana).
+8. Se la riga resta **"non collegato"** dopo il riavvio, l'archivio non è raggiungibile
+   (programma non installato o ID diverso, vedi il passo 2): l'estensione continua a
+   registrare normalmente e riprova da sola ogni ora.

@@ -3,7 +3,7 @@
   "name": "Diario Attività",
   "version": "0.1.0",
   "description": "Registra in locale il tempo online su PC e telefono, con YouTube in dettaglio.",
-  "permissions": ["tabs", "history", "idle", "storage", "unlimitedStorage", "alarms"],
+  "permissions": ["tabs", "history", "idle", "storage", "unlimitedStorage", "alarms", "nativeMessaging"],
   "host_permissions": ["https://www.youtube.com/*"],
   "background": { "service_worker": "background/service-worker.js", "type": "module" },
   "content_scripts": [{

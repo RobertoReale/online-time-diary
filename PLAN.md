@@ -98,9 +98,11 @@ one, named so that deleting the behaviour fails the test.
    leaves the browser. Test: `tests/invariants.test.js` scans every `.js` file outside
    `lib/`, `tests/` and `node_modules/` for `fetch(`, `XMLHttpRequest`, `WebSocket`,
    `sendBeacon` and `EventSource`, and fails on any use not on its two-entry allow list.
-2. **Manifest permissions are exactly the spec's** (`tabs`, `history`, `idle`, `storage`,
-   `unlimitedStorage`, `alarms`; host `https://www.youtube.com/*`) and
-   `"incognito": "not_allowed"`. Spec rule 3: no permission the owner did not approve.
+2. **Manifest permissions are exactly the approved ones**: the spec's (`tabs`, `history`, `idle`,
+   `storage`, `unlimitedStorage`, `alarms`; host `https://www.youtube.com/*`), plus
+   `nativeMessaging`, approved by the owner at task M10.1 for the local archive (it starts a
+   program on this PC and reaches no network), and `"incognito": "not_allowed"`. No `key`: it
+   would change the extension's id. Spec rule 3: no permission the owner did not approve.
    Test: `tests/invariants.test.js` compares `manifest.json` to these lists.
 3. **No build step.** The extension loads from the repository folder as it is; Dexie and
    Chart.js are committed files in `lib/`. Spec, "Decisioni già prese". `package.json`
@@ -1137,4 +1139,4 @@ Ticked only when the commit exists. `phasekit status` shows this next to the git
 - [x] M9.3 Import engine: deduplication, durations, phone videos made exact
 - [x] M9.4 Importa dati passati in Impostazioni, and the unknown device in every view
 - [x] M9.5 DECISION GATE: validate the import on the owner's real Takeout export
-- [ ] M10.1 Hand the sessions to the local archive
+- [x] M10.1 Hand the sessions to the local archive

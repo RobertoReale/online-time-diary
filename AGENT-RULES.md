@@ -38,8 +38,11 @@ Two exceptions, both in **Italian**:
 ## Project rules
 
 - **No dependency** beyond `dexie`, `chart.js` (vendored in `lib/`) and
-  `@playwright/test`. No new manifest permission, host permission, server, account or
-  external service. If a task seems to need one, stop and report.
+  `@playwright/test`. The manifest permissions are `tabs`, `history`, `idle`, `storage`,
+  `unlimitedStorage`, `alarms` and `nativeMessaging` (approved by the owner at task M10.1
+  for the local archive: it starts a program on this PC and reaches no network), with host
+  `https://www.youtube.com/*`. No new manifest permission, host permission, server, account
+  or external service. If a task seems to need one, stop and report.
 - **No network request** from the extension except the oEmbed lookup and
   `/feed/history` on `youtube.com`. Tests never reach the internet: every page they load
   is served from `tests/fixtures/` through `context.route`.
