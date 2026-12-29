@@ -224,6 +224,7 @@ test('"Impostazioni" → "Sincronizzazioni": last reads, the flags in Italian an
   await expect(page.locator('.sync-warning')).toHaveCount(0);
   await expect(page.locator('#sync-note')).toContainText('altri computer');
   await expect(page.locator('#sync-note')).toContainText('"telefono"');
+  await expect(page.locator('#hub-push-line')).toHaveText('Archivio personale: non collegato');
 
   const now = new Date();
   const earlier = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 30).getTime();
@@ -238,6 +239,7 @@ test('"Impostazioni" → "Sincronizzazioni": last reads, the flags in Italian an
       reasons: { worker: 'signed-out', tab: 'no-youtube-tab' },
     },
     ytHistoryNoVideosWarning: true,
+    hubPush: { lastOkAt: earlier, lastFullAt: earlier, error: null },
   });
   await page.reload();
 
@@ -251,5 +253,8 @@ test('"Impostazioni" → "Sincronizzazioni": last reads, the flags in Italian an
     'Ultima lettura con almeno un video: mai.',
   ]);
   await expect(youtube.locator('.sync-warning')).toContainText('Da più di 24 ore');
+  await expect(page.locator('#hub-push-line')).toHaveText(
+    `Archivio personale: ultimo invio ${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear()} alle 00:30`,
+  );
   expect(errors).toEqual([]);
 });

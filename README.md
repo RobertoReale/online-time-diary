@@ -2,8 +2,10 @@
 
 A Chrome extension (Manifest V3) that records, **locally**, how time online is spent on
 the PC and the phone, with YouTube in detail. It shows the data in a dashboard and writes a
-daily journal that an LLM can read. Nothing leaves the browser: there is no server, no
-account and no build step. Its interface is in Italian, where it is called "Diario
+daily journal that an LLM can read. Nothing goes over the network beyond two YouTube
+lookups: there is no server, no account and no build step. The only thing that leaves the
+browser is a copy of the sessions handed, through native messaging, to the owner's local
+archive, a program on this PC (see "Personal archive"). Its interface is in Italian, where it is called "Diario
 Attività", the name Chrome shows for it. The full specification, in Italian, is
 [`docs/spec-it.md`](docs/spec-it.md); the implementation plan is [`PLAN.md`](PLAN.md).
 
@@ -114,6 +116,7 @@ background/
                        journal is complete, the days to catch up, the text copied for an LLM
   journal-schedule.js  journal schedule (B6): the 00:05 alarm and the start-up catch-up (adapter)
   retention.js         retention (B7): pure cutoff day for N months; the daily alarm (adapter)
+  hub-push.js          the sessions to the local archive (M10.1): pure plan and settings line; hourly native messaging run (adapter)
   backup.js            pure backup (B7): the file's format, reading it back, the merge by key, the 7-day reminder
   classifier.js        pure classifier (classify, overrideKey): overrides and rules -> category
   history-sync.js      phone visits from Chrome sync (B3a): pure selection, estimates, records; alarm adapter
@@ -204,6 +207,8 @@ tests/
                        scheduling helpers, LLM text, single session lines
   journal-schedule.test.js  unit tests for background/journal-schedule.js, on a fake chrome.*
   retention.test.js    unit tests for background/retention.js: cutoff days, the run, the daily alarm
+  hub-push.test.js     unit tests for background/hub-push.js on a fake native port: full and 14-day runs,
+                       pages one acknowledgement at a time, missing host, error replies, timeouts
   backup.test.js       unit tests for background/backup.js: file format, merge by key, reminder and its texts
   takeout-parse.test.js  unit tests for shared/takeout.js: detection of the English and Italian fixtures,
                        the activity log, ads and removed videos, title verbs, decoded queries, local days,
@@ -398,6 +403,43 @@ Spec B7, "Backup". "Impostazioni" → "Backup" has two buttons; the pure part is
   it checks the current activity (every tab event and the 30-second alarm), so the badge
   follows within 30 s. The dashboard shows the reminder line under its navigation bar on
   every view.
+
+## Personal archive
+
+PLAN.md task M10.1, a request of the owner made after the spec. The owner keeps one local
+archive of everything seen and read; the diary hands it the sessions, which hold what
+nothing else has (the seconds really watched, the phone app's videos).
+`background/hub-push.js` does it with the permission `nativeMessaging`: Chrome starts the
+program registered as the native messaging host `com.robertoreale.lifelog` and talks to it
+through its standard input and output. Nothing goes over the network. The manifest has no
+`key`: one would change the extension's id, and Chrome would open an empty database; the
+host's manifest lists the extension's current id instead.
+
+- **When:** an alarm every 60 minutes, and one run when Chrome starts.
+- **What:** the sessions of the last 14 days (today included), read through the `day`
+  index. The first run, and one every 7 days, sends every session, read 500 at a time in
+  primary-key order, because categories and corrections change old rows. The rows are the
+  records as the `sessions` store holds them, the same objects a backup's
+  `tables.sessions` lists. The archive replaces a row it has by its id, so a row sent twice
+  is harmless.
+- **How:** `{ type: 'rows', id, rows }` messages of at most 500 rows, `id` counting the
+  pages of the run from 0, each sent only after the host's `{ type: 'ack', id }` for the one
+  before; then the port is closed. With nothing to send, a `{ type: 'ping' }` that the host
+  answers `{ type: 'pong' }` checks that the archive is there.
+- **Failures:** a missing host, a disconnection, an `{ type: 'error', error }` reply or 30
+  seconds without an answer end the run; the error is stored and the next alarm tries again.
+  A run never throws into the service worker, never changes or deletes a session, and does
+  not hold the database while it waits for the host. Two runs never overlap.
+- **State:** `meta.hubPush` = `{ lastOkAt, lastFullAt, error }`. `lastOkAt` is the end of
+  the last run the host fully acknowledged; `lastFullAt` the start of the last complete full
+  run, set only after its last acknowledgement, so an interrupted full run is done again.
+- **"Impostazioni" → "Sincronizzazioni"** shows one line: `Archivio personale: ultimo invio
+  <data> alle <ora>`, or `Archivio personale: non collegato` until a run succeeds.
+
+The e2e tests never reach the owner's archive: the host's manifest allows only the
+extension's id as Chrome installed it, and the copy Playwright loads gets another id, so
+Chrome refuses the connection ("Access to the specified native messaging host is
+forbidden.").
 
 ## YouTube content script
 

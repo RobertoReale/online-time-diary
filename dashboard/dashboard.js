@@ -61,6 +61,7 @@ import {
 } from './settings-model.js';
 import { PRIVACY_SETTINGS_KEY, applyPrivacy, normalizePrivacySettings } from '../shared/privacy.js';
 import { RETENTION_META_KEY } from '../background/retention.js';
+import { HUB_PUSH_META_KEY, hubPushText } from '../background/hub-push.js';
 import {
   LAST_BACKUP_META_KEY,
   buildBackup,
@@ -2077,9 +2078,16 @@ function renderSyncSource(source) {
 async function renderSettings() {
   const status = byId('settings-status');
   try {
-    const [meta, paused, backfillMeta] = await Promise.all([loadSyncMeta(), getMeta('paused'), getMeta(BACKFILL_META_KEY)]);
+    const [meta, paused, backfillMeta, hubPush] = await Promise.all([
+      loadSyncMeta(),
+      getMeta('paused'),
+      getMeta(BACKFILL_META_KEY),
+      getMeta(HUB_PUSH_META_KEY),
+    ]);
     byId('sync-sources').replaceChildren(...syncSources(meta, Date.now()).map(renderSyncSource));
     byId('sync-note').textContent = OTHER_COMPUTERS_NOTE;
+    // The local archive (PLAN.md task M10.1): when it last received the sessions.
+    byId('hub-push-line').textContent = hubPushText(hubPush);
     renderBackfillState(backfillMeta);
     renderPauseState(paused);
     status.textContent = updatedStatusText();
